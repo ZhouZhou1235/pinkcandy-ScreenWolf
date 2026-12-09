@@ -1,12 +1,10 @@
-# 工作配置
 .vscode
 
-# 编译产物
-/build
 target
 *.class
 *-bin
 
-# 游戏产生
+/build
 /data
+/artifacts
 /screenwolf/data
