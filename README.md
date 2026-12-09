@@ -1,10 +1,5 @@
-<p align="center">
-    <img src="/screenwolf-docs/images/logo.png" alt="logo" width="50%">
-</p>
-
-# 屏幕有狼
+# 屏幕有狼（项目重构中）
 **周周编写的桌面宠物游戏**
-**此项目重构中**
 
 ## 描述
 屏幕有狼是一款基于 Java Swing 的桌面宠物游戏，玩家能在桌面上放置可交互的虚拟宠物。
