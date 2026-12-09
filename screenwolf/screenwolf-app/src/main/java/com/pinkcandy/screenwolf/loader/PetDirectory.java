@@ -93,7 +93,8 @@ public final class PetDirectory {
             throw new IOException("宠物必须是 .jar 文件");
         }
         // 先校验源文件，避免把损坏的 jar 复制进来。
-        try (LoadedPet ignored = loader.load(file)) {
+        try (@SuppressWarnings("unused")
+        LoadedPet ignored = loader.load(file)) {
             // 仅校验
         } catch (PetLoadException e) {
             throw new IOException(e.getMessage(), e);

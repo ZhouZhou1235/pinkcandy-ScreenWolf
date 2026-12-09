@@ -1,6 +1,7 @@
 package com.pinkcandy.screenwolf;
 
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -9,6 +10,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
 import java.net.URL;
@@ -17,9 +19,14 @@ import java.net.URL;
  * 统一的界面样式与小组件，避免每个窗口各写一套内联样式。
  */
 final class Ui {
-    static final double ICON_LARGE = 24;
-    static final double ICON_MEDIUM = 18;
-    static final double ICON_SMALL = 16;
+
+    static final double MANAGER_WIDTH = 600;
+    static final double MANAGER_HEIGHT = 400;
+    static final double PANEL_WIDTH = 800;
+    static final double PANEL_HEIGHT = 600;
+
+    static final double ICON_LARGE = 48;
+    static final double ICON_BUTTON = 32;
 
     static final Color ACCENT = Color.web("#2F5BE3");
     static final Color WHITE = Color.WHITE;
@@ -64,7 +71,7 @@ final class Ui {
     }
 
     static Button primary(String text, String icon) {
-        return primary(text, icon, ICON_MEDIUM);
+        return primary(text, icon, ICON_BUTTON);
     }
 
     static Button primary(String text, String icon, double iconSize) {
@@ -72,7 +79,7 @@ final class Ui {
     }
 
     static Button secondary(String text, String icon) {
-        return secondary(text, icon, ICON_MEDIUM);
+        return secondary(text, icon, ICON_BUTTON);
     }
 
     static Button secondary(String text, String icon, double iconSize) {
@@ -80,7 +87,7 @@ final class Ui {
     }
 
     static Button ghost(String text, String icon) {
-        return ghost(text, icon, ICON_MEDIUM);
+        return ghost(text, icon, ICON_BUTTON);
     }
 
     static Button ghost(String text, String icon, double iconSize) {
@@ -88,7 +95,7 @@ final class Ui {
     }
 
     static Button danger(String text, String icon) {
-        return danger(text, icon, ICON_MEDIUM);
+        return danger(text, icon, ICON_BUTTON);
     }
 
     static Button danger(String text, String icon, double iconSize) {
@@ -124,9 +131,28 @@ final class Ui {
         return header;
     }
 
+    /**
+     * 统一页面容器：白色底，内容在窗口内居中，并随窗口大小自适应。
+     *
+     * <p>内容的最大宽高由调用方设置，这里只负责对齐，避免每个窗口各写一套。</p>
+     */
+    static StackPane page(Node content) {
+        StackPane page = new StackPane(content);
+        page.getStyleClass().add("page");
+        StackPane.setAlignment(content, Pos.CENTER);
+        return page;
+    }
+
     static Region spacer() {
         Region region = new Region();
         HBox.setHgrow(region, Priority.ALWAYS);
+        return region;
+    }
+
+    /** VBox 中的弹性空白：吸收多余高度让内容整体居中，窗口变小时自动让位。 */
+    static Region vspacer() {
+        Region region = new Region();
+        VBox.setVgrow(region, Priority.ALWAYS);
         return region;
     }
 

@@ -76,6 +76,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
         this.canvas = new Canvas();
         this.graphics = canvas.getGraphicsContext2D();
+        // 宠物动画精灵是像素画：始终最近邻采样，保持硬边像素感，不能平滑插值。
         this.graphics.setImageSmoothing(false);
 
         this.root = new StackPane(canvas);
@@ -235,6 +236,7 @@ public final class PetWindow implements PetView, AutoCloseable {
             return;
         }
         Image image = frames.get(Math.min(frameIndex, frames.size() - 1));
+        // 每帧重设一次，确保精灵缩放/翻转后仍是最近邻（像素级）显示。
         graphics.setImageSmoothing(false);
         if (flipX) {
             graphics.save();

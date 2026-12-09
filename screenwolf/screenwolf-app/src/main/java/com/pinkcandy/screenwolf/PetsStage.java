@@ -14,7 +14,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
@@ -54,10 +53,10 @@ final class PetsStage {
         stage.initModality(Modality.WINDOW_MODAL);
         stage.setTitle("宠物");
         stage.setResizable(true);
-        stage.setMinWidth(620);
+        stage.setMinWidth(600);
         stage.setMinHeight(460);
         Assets.applyIcon(stage);
-        Scene scene = new Scene(buildContent(), 720, 560);
+        Scene scene = new Scene(buildContent(), Ui.PANEL_WIDTH, Ui.PANEL_HEIGHT);
         Ui.apply(scene);
         stage.setScene(scene);
         stage.setOnHidden(event -> cleanup());
@@ -70,7 +69,7 @@ final class PetsStage {
 
     private StackPane buildContent() {
         HBox header = Ui.header("menuGrid", "宠物");
-        Button add = Ui.primary("添加宠物", "plus");
+        Button add = Ui.primary("添加", "plus");
         add.setOnAction(event -> addPet());
         header.getChildren().addAll(Ui.spacer(), add);
 
@@ -92,12 +91,8 @@ final class PetsStage {
                 iconWrap.getStyleClass().add("pet-icon-wrap");
                 Image icon = iconOf(item);
                 if (icon != null) {
-                    ImageView iconView = new ImageView(icon);
-                    iconView.setFitWidth(64);
-                    iconView.setFitHeight(64);
-                    iconView.setPreserveRatio(true);
-                    iconView.setSmooth(false);
-                    iconWrap.getChildren().add(iconView);
+                    // 列表缩略图属于窗口图片，平滑缩放；宠物动画精灵才保持最近邻。
+                    iconWrap.getChildren().add(Assets.smoothImage(icon, 64));
                 } else {
                     Label placeholder = new Label(item.name().isBlank() ? "?" : item.name().substring(0, 1));
                     placeholder.getStyleClass().add("pet-name");
@@ -139,7 +134,7 @@ final class PetsStage {
         delete.setOnAction(event -> deletePet());
         Button open = Ui.secondary("打开目录", "open");
         open.setOnAction(event -> openDirectory());
-        Button refresh = Ui.ghost("刷新", "return", Ui.ICON_SMALL);
+        Button refresh = Ui.ghost("刷新", "return", Ui.ICON_BUTTON);
         refresh.setOnAction(event -> refresh());
         Button close = Ui.ghost("关闭", null);
         close.setDefaultButton(true);
@@ -150,13 +145,11 @@ final class PetsStage {
 
         VBox content = new VBox(14, header, petList, status, toolbar);
         content.setPadding(new Insets(24));
-        content.setMaxWidth(700);
+        content.setMaxWidth(Ui.PANEL_WIDTH);
         content.setMaxHeight(Double.MAX_VALUE);
         VBox.setVgrow(petList, Priority.ALWAYS);
 
-        StackPane page = new StackPane(content);
-        page.getStyleClass().add("page");
-        return page;
+        return Ui.page(content);
     }
 
     private static VBox createEmptyState() {

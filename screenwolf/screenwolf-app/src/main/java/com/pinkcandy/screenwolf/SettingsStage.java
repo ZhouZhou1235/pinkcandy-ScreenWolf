@@ -130,10 +130,10 @@ final class SettingsStage {
         stage.initModality(Modality.WINDOW_MODAL);
         stage.setTitle("设置");
         stage.setResizable(true);
-        stage.setMinWidth(560);
-        stage.setMinHeight(400);
+        stage.setMinWidth(600);
+        stage.setMinHeight(460);
         Assets.applyIcon(stage);
-        Scene scene = new Scene(buildContent(), 600, 450);
+        Scene scene = new Scene(buildContent(), Ui.PANEL_WIDTH, Ui.PANEL_HEIGHT);
         Ui.apply(scene);
         stage.setScene(scene);
     }
@@ -171,14 +171,21 @@ final class SettingsStage {
         HBox actions = new HBox(10, Ui.meta("修改后立即生效"), Ui.spacer(), cancel, save);
         actions.setAlignment(Pos.CENTER_LEFT);
 
-        VBox content = new VBox(18, Ui.header("gear", "设置"), settings, actions);
+        // 上下弹性空白让整组设置内容在窗口内垂直居中，窗口变小/变大时自动收缩或扩展。
+        VBox content = new VBox(
+            18,
+            Ui.vspacer(),
+            Ui.header("gear", "设置"),
+            settings,
+            actions,
+            Ui.vspacer()
+        );
         content.setPadding(new Insets(26));
-        content.setMaxWidth(600);
-        content.setAlignment(Pos.TOP_CENTER);
+        content.setMaxWidth(Ui.PANEL_WIDTH);
+        content.setMaxHeight(Double.MAX_VALUE);
+        content.setAlignment(Pos.CENTER);
 
-        StackPane page = new StackPane(content);
-        page.getStyleClass().add("page");
-        return page;
+        return Ui.page(content);
     }
 
     private HBox settingRow(String title, String hint, Node control) {

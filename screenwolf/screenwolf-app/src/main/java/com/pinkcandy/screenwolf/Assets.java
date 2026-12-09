@@ -44,6 +44,22 @@ final class Assets {
     }
 
     /**
+     * 窗口内的普通图片（图标、Logo、宠物缩略图）：统一开启平滑插值，
+     * 避免缩放时出现锯齿。
+     *
+     * <p>宠物动画精灵不适用：{@code PetWindow} 的 Canvas 用最近邻绘制，
+     * 保持像素级硬边。</p>
+     */
+    static ImageView smoothImage(Image image, double size) {
+        ImageView view = new ImageView(image);
+        view.setFitWidth(size);
+        view.setFitHeight(size);
+        view.setPreserveRatio(true);
+        view.setSmooth(true);
+        return view;
+    }
+
+    /**
      * 加载 {@code /icons/<name>.png}，可选按透明度染色。
      * 返回 {@code null} 表示资源缺失，调用方应优雅降级。
      */
@@ -53,12 +69,7 @@ final class Assets {
             return null;
         }
         Image image = tint == null ? source : tinted(source, tint);
-        ImageView view = new ImageView(image);
-        view.setFitWidth(size);
-        view.setFitHeight(size);
-        view.setPreserveRatio(true);
-        view.setSmooth(true);
-        return view;
+        return smoothImage(image, size);
     }
 
     private static Image tinted(Image source, javafx.scene.paint.Color tint) {

@@ -14,6 +14,6 @@ final class AppInfo {
 
     private static String resolveVersion() {
         String version = AppInfo.class.getPackage().getImplementationVersion();
-        return version == null || version.isBlank() ? "empty" : version;
+        return version == null || version.isBlank() ? "development" : version;
     }
 }

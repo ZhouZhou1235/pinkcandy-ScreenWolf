@@ -22,7 +22,9 @@ import java.awt.event.MouseEvent;
 final class TrayService {
     private final TrayIcon trayIcon;
     private final ContextMenu menu;
+    @SuppressWarnings("unused")
     private final Runnable showWindow;
+    @SuppressWarnings("unused")
     private final Runnable exitProcess;
     private final boolean available;
 

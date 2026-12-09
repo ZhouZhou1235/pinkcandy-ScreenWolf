@@ -18,6 +18,7 @@ import java.util.logging.Logger;
  * {@link #tryStart(GlobalInput)} 返回 {@code null}，主程序继续运行。</p>
  */
 final class NativeInputHook implements AutoCloseable {
+    @SuppressWarnings("unused")
     private final GlobalInput input;
     private final NativeKeyListener keyListener;
     private final NativeMouseListener mouseListener;
