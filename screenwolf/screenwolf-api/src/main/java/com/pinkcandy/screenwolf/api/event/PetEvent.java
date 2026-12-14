@@ -1,12 +1,14 @@
 package com.pinkcandy.screenwolf.api.event;
 
 /**
- * 宠物事件
+ * 实体输入事件
  *
- * 宿主动发给宠物的封闭事件集合，覆盖指针、按键、滚轮、拖拽、摇晃与键鼠活动统计。
+ * 宿主动发给桌面实体的封闭事件集合，宠物与物品共用同一套事件类型，覆盖指针、按键、滚轮、拖拽、
+ * 摇晃与键鼠活动统计。
  * <p>
  * 事件中的坐标一律为屏幕坐标，与 JavaFX 的 getScreenX 一致，单位为逻辑像素。
  * sealed 与 permits 限定了全部可分发的事件类型，插件只能接收这些记录类事件，不能自行扩展新的事件类型。
+ * 实体之间的业务消息请使用 {@code com.pinkcandy.screenwolf.api.signal.SignalBus}。
  */
 public sealed interface PetEvent
     permits PetEvent.PointerEntered,

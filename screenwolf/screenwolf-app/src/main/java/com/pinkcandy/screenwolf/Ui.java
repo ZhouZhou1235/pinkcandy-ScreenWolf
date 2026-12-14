@@ -5,6 +5,7 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -13,7 +14,11 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
+import java.io.IOException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * 界面工具
@@ -58,6 +63,9 @@ final class Ui {
     // 危险操作使用的红色
     static final Color DANGER = Color.web("#C33D52");
 
+    // 自定义 CSS 文件的临时 URL，为空表示未设置自定义样式
+    private static String customCssUrl;
+
     /**
      * 创建实例
      * 私有构造方法，该类型只提供静态工厂方法
@@ -66,13 +74,36 @@ final class Ui {
     }
 
     /**
+     * 设置自定义样式
+     * 把用户填写的 CSS 文本写入临时样式文件并记住其 URL，之后创建的场景都会加载它。
+     * 传入空白文本时清除自定义样式
+     */
+    static void setCustomCss(String css) {
+        customCssUrl = null;
+        if (css == null || css.isBlank()) {
+            return;
+        }
+        try {
+            Path file = Files.createTempFile("screenwolf-custom-", ".css");
+            file.toFile().deleteOnExit();
+            Files.writeString(file, css, StandardCharsets.UTF_8);
+            customCssUrl = file.toUri().toString();
+        } catch (IOException e) {
+            System.err.println("[screenwolf] 无法写入自定义样式：" + e.getMessage());
+        }
+    }
+
+    /**
      * 应用主题样式
-     * 为场景加载主题样式表，样式表缺失时忽略
+     * 为场景加载主题样式表与自定义样式表，样式表缺失时忽略
      */
     static void apply(Scene scene) {
         URL css = Ui.class.getResource("/theme.css");
         if (css != null) {
             scene.getStylesheets().add(css.toExternalForm());
+        }
+        if (customCssUrl != null) {
+            scene.getStylesheets().add(customCssUrl);
         }
     }
 
@@ -83,6 +114,8 @@ final class Ui {
     static Label title(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("title");
+        label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
         return label;
     }
 
@@ -93,6 +126,8 @@ final class Ui {
     static Label fieldTitle(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("field-title");
+        label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
         return label;
     }
 
@@ -104,6 +139,7 @@ final class Ui {
         Label label = new Label(text);
         label.getStyleClass().add("field-hint");
         label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
         return label;
     }
 
@@ -114,6 +150,8 @@ final class Ui {
     static Label meta(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("meta");
+        label.setWrapText(true);
+        label.setMaxWidth(Double.MAX_VALUE);
         return label;
     }
 
@@ -200,18 +238,38 @@ final class Ui {
 
     /**
      * 创建页头
-     * 带图标和标题，图标缺失时只保留标题
+     * 带图标和标题，图标放在圆角底色卡片中；图标缺失时只保留标题
      */
     static HBox header(String iconName, String titleText) {
+        return header(iconName, titleText, true);
+    }
+
+    /**
+     * 创建无底色页头
+     * 图标直接展示，不使用圆角卡片背景；图标缺失时只保留标题
+     */
+    static HBox headerPlain(String iconName, String titleText) {
+        return header(iconName, titleText, false);
+    }
+
+    /**
+     * 创建页头
+     * framed 为真时给图标加上圆角底色卡片，否则直接展示图标
+     */
+    private static HBox header(String iconName, String titleText, boolean framed) {
         HBox header = new HBox(16);
         header.setAlignment(Pos.CENTER_LEFT);
 
         if (iconName != null) {
             ImageView icon = Assets.icon(iconName, ICON_LARGE, ACCENT);
             if (icon != null) {
-                StackPane wrap = new StackPane(icon);
-                wrap.getStyleClass().add("header-icon");
-                header.getChildren().add(wrap);
+                if (framed) {
+                    StackPane wrap = new StackPane(icon);
+                    wrap.getStyleClass().add("header-icon");
+                    header.getChildren().add(wrap);
+                } else {
+                    header.getChildren().add(icon);
+                }
             }
         }
         header.getChildren().add(title(titleText));
@@ -231,6 +289,28 @@ final class Ui {
         page.getStyleClass().add("page");
         StackPane.setAlignment(content, Pos.CENTER);
         return page;
+    }
+
+    /**
+     * 创建可滚动页面
+     * 把内容居中放入带纵向滚动条的滚动区域，窗口高度不足时自动出现滚动条
+     */
+    static ScrollPane scrollPage(Node content) {
+        if (content instanceof Region region) {
+            region.setMinWidth(CONTENT_MIN_WIDTH);
+            region.setMaxWidth(CONTENT_MAX_WIDTH);
+        }
+        StackPane page = new StackPane(content);
+        page.getStyleClass().add("page");
+        StackPane.setAlignment(content, Pos.TOP_CENTER);
+
+        ScrollPane scroll = new ScrollPane(page);
+        scroll.getStyleClass().add("page-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setFitToHeight(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        return scroll;
     }
 
     /**

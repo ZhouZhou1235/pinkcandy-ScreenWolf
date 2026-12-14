@@ -8,6 +8,23 @@
     -fx-background-color: #FFFFFF;
 }
 
+.page-scroll {
+    -fx-background-color: #FFFFFF;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+    -fx-border-width: 0;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+
+.page-scroll > .viewport {
+    -fx-background-color: #FFFFFF;
+}
+
+.page-scroll > .corner {
+    -fx-background-color: #FFFFFF;
+}
+
 .app-title {
     -fx-font-size: 48px;
     -fx-font-weight: bold;
@@ -172,18 +189,25 @@
 }
 
 .danger-button {
-    -fx-background-color: #EBDB8C;
+    -fx-background-color: #FFFFFF;
     -fx-background-radius: 10;
-    -fx-text-fill: #183E8B;
+    -fx-border-color: #C33D52;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+    -fx-text-fill: #C33D52;
     -fx-padding: 10 16;
 }
 
 .danger-button:hover {
-    -fx-background-color: #E0CE7A;
+    -fx-background-color: #FBEAEC;
+    -fx-border-color: #A82F42;
+    -fx-text-fill: #A82F42;
 }
 
 .danger-button:pressed {
-    -fx-background-color: #D4C168;
+    -fx-background-color: #F5D6DA;
+    -fx-border-color: #8E2638;
+    -fx-text-fill: #8E2638;
 }
 
 .danger-button:disabled {

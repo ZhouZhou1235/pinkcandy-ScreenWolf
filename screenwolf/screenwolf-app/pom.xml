@@ -45,6 +45,9 @@
                         <manifest>
                             <mainClass>com.pinkcandy.screenwolf.Launcher</mainClass>
                         </manifest>
+                        <manifestEntries>
+                            <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
+                        </manifestEntries>
                     </archive>
                 </configuration>
             </plugin>
@@ -55,6 +58,7 @@
                     <mainClass>com.pinkcandy.screenwolf.Launcher</mainClass>
                     <options>
                         <option>-Dscreenwolf.data=${maven.multiModuleProjectDirectory}/data</option>
+                        <option>--enable-native-access=ALL-UNNAMED</option>
                     </options>
                 </configuration>
             </plugin>

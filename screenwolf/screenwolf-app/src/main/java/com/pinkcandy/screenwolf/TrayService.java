@@ -75,6 +75,8 @@ final class TrayService {
     private final MenuRow gameRow;
     // 打开宠物窗口的菜单项
     private final MenuRow petsRow;
+    // 打开物品窗口的菜单项
+    private final MenuRow itemsRow;
     // 打开设置窗口的菜单项
     private final MenuRow settingsRow;
     // 打开调试窗口的菜单项
@@ -90,6 +92,9 @@ final class TrayService {
     // 打开宠物窗口的回调
     @SuppressWarnings("unused")
     private final Runnable openPets;
+    // 打开物品窗口的回调（游戏运行时菜单项禁用）
+    @SuppressWarnings("unused")
+    private final Runnable openItems;
     // 打开设置窗口的回调
     @SuppressWarnings("unused")
     private final Runnable openSettings;
@@ -121,6 +126,7 @@ final class TrayService {
         Runnable showWindow,
         Runnable toggleGame,
         Runnable openPets,
+        Runnable openItems,
         Runnable openSettings,
         Runnable openDebug,
         Runnable exitProcess
@@ -128,6 +134,7 @@ final class TrayService {
         this.showWindow = showWindow;
         this.toggleGame = toggleGame;
         this.openPets = openPets;
+        this.openItems = openItems;
         this.openSettings = openSettings;
         this.openDebug = openDebug;
         this.exitProcess = exitProcess;
@@ -138,6 +145,7 @@ final class TrayService {
             this.panel = null;
             this.gameRow = null;
             this.petsRow = null;
+            this.itemsRow = null;
             this.settingsRow = null;
             this.debugRow = null;
             this.exitRow = null;
@@ -147,13 +155,14 @@ final class TrayService {
 
         gameRow = new MenuRow(Lang.t("开始游戏", "Start game"), toggleGame);
         petsRow = new MenuRow(Lang.t("宠物", "Pets"), openPets);
+        itemsRow = new MenuRow(Lang.t("物品", "Items"), openItems);
         settingsRow = new MenuRow(Lang.t("设置", "Settings"), openSettings);
         debugRow = new MenuRow(Lang.t("调试", "Debug"), openDebug);
         debugRow.setVisible(false);
         debugRow.setManaged(false);
         exitRow = new MenuRow(Lang.t("退出", "Exit"), exitProcess);
 
-        panel = new VBox(gameRow, petsRow, settingsRow, debugRow, exitRow);
+        panel = new VBox(gameRow, petsRow, itemsRow, settingsRow, debugRow, exitRow);
         panel.setPadding(new Insets(MENU_PADDING));
         panel.setMinSize(MENU_WIDTH, menuHeight);
         panel.setPrefSize(MENU_WIDTH, menuHeight);
@@ -232,6 +241,8 @@ final class TrayService {
             gameRow.setText(Lang.t(running ? "结束游戏" : "开始游戏", running ? "End game" : "Start game"));
             gameRow.setEnabled(true);
             petsRow.setEnabled(!running);
+            // 物品窗口只在游戏未运行时可用
+            itemsRow.setEnabled(!running);
             settingsRow.setEnabled(!running);
             debugRow.setEnabled(true);
             exitRow.setEnabled(true);
@@ -281,6 +292,7 @@ final class TrayService {
         Runnable update = () -> {
             gameRow.setText(Lang.t(gameRunning ? "结束游戏" : "开始游戏", gameRunning ? "End game" : "Start game"));
             petsRow.setText(Lang.t("宠物", "Pets"));
+            itemsRow.setText(Lang.t("物品", "Items"));
             settingsRow.setText(Lang.t("设置", "Settings"));
             debugRow.setText(Lang.t("调试", "Debug"));
             exitRow.setText(Lang.t("退出", "Exit"));
@@ -473,7 +485,7 @@ final class TrayService {
      * 按是否显示调试项汇总各菜单项高度与内边距
      */
     private static double menuHeightFor(boolean debugEnabled) {
-        return MENU_ITEM_HEIGHT * (debugEnabled ? 5 : 4) + MENU_PADDING * 2 + MENU_BORDER * 2;
+        return MENU_ITEM_HEIGHT * (debugEnabled ? 6 : 5) + MENU_PADDING * 2 + MENU_BORDER * 2;
     }
 
     /**

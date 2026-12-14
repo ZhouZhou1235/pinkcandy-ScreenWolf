@@ -9,9 +9,13 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
@@ -26,8 +30,8 @@ import java.util.function.Consumer;
 /**
  * 设置窗口
  *
- * 编辑宠物缩放、动画速度、置顶、启动后关闭管理窗口、调试开关与界面语言。
- * 保存时把新配置写入配置文件并回调调用方，取消则直接关闭窗口。
+ * 编辑宠物缩放、动画速度、强制调整、置顶、启动后关闭管理窗口、调试开关、界面语言、
+ * 管理窗口副标题与自定义 CSS 样式。保存时把新配置写入配置文件并回调调用方，取消则直接关闭窗口。
  */
 final class SettingsStage {
     // 设置窗口
@@ -49,6 +53,14 @@ final class SettingsStage {
     private final CheckBox closeManagerOnStart;
     // 是否启用调试入口
     private final CheckBox debugCheck;
+    // 是否强制使用设置中的缩放与动画速度
+    private final CheckBox forceAdjustCheck;
+    // 是否隐藏管理窗口副标题
+    private final CheckBox hideSubtitleCheck;
+    // 管理窗口副标题输入框
+    private final TextField subtitleField;
+    // 自定义 CSS 样式输入框
+    private final TextArea customCssArea;
     // 界面语言下拉框
     private final ComboBox<String> languageBox;
 
@@ -103,6 +115,24 @@ final class SettingsStage {
         debugCheck = new CheckBox(Lang.t("启用", "Enabled"));
         debugCheck.setSelected(settings.isDebugEnabled());
 
+        forceAdjustCheck = new CheckBox(Lang.t("启用", "Enabled"));
+        forceAdjustCheck.setSelected(settings.forceAdjust());
+
+        hideSubtitleCheck = new CheckBox(Lang.t("启用", "Enabled"));
+        hideSubtitleCheck.setSelected(settings.hideSubtitle());
+
+        subtitleField = new TextField(settings.subtitle());
+        subtitleField.setPromptText(AppInfo.tagline());
+        subtitleField.setPrefWidth(320);
+        subtitleField.setMaxWidth(320);
+
+        customCssArea = new TextArea(settings.customCss());
+        customCssArea.setPromptText(".page {-fx-background-color: #FFFFFF;}");
+        customCssArea.setWrapText(true);
+        customCssArea.setPrefRowCount(6);
+        customCssArea.setPrefWidth(320);
+        customCssArea.setMaxWidth(320);
+
         languageBox = new ComboBox<>();
         languageBox.getItems().addAll("简体中文", "繁體中文", "English");
         languageBox.setValue(languageLabel(Lang.current()));
@@ -113,7 +143,7 @@ final class SettingsStage {
         stage.setTitle(Lang.t("设置", "Settings"));
         stage.setResizable(true);
         stage.setMinWidth(Ui.WINDOW_MIN_WIDTH);
-        stage.setMinHeight(460);
+        stage.setMinHeight(320);
         Assets.applyIcon(stage);
         Scene scene = new Scene(buildContent(), Ui.PANEL_WIDTH, Ui.PANEL_HEIGHT);
         Ui.apply(scene);
@@ -130,9 +160,9 @@ final class SettingsStage {
 
     /**
      * 搭建设置页
-     * 组织各项设置行与底部取消、保存按钮，返回带页面样式的根节点
+     * 设置项放在可滚动区域中，取消与保存按钮固定在底部操作栏，高度不足时按钮仍完整显示
      */
-    private StackPane buildContent() {
+    private VBox buildContent() {
         // 滑块右侧实时显示当前缩放值
         Label scaleValue = Ui.meta(formatScale(scaleSlider.getValue()));
         scaleValue.setMinWidth(70);
@@ -155,20 +185,29 @@ final class SettingsStage {
         VBox settings = new VBox(14);
         settings.getChildren().addAll(
             settingRow(
-                Lang.t("宠物大小", "Pet size"),
-                Lang.t("整数缩放宠物大小", "Integer pixel scale"),
+                Lang.t("语言", "Language"),
+                Lang.t(
+                    "切换系统语言，立即生效。",
+                    "Switch the system language, takes effect immediately."
+                ),
+                languageBox
+            ),
+            Ui.divider(),
+            settingRow(
+                Lang.t("实体大小", "Entity size"),
+                Lang.t("整数缩放实体大小", "Integer pixel scale for entities"),
                 scaleBox
             ),
             Ui.divider(),
             settingRow(
                 Lang.t("动画速度", "Animation speed"),
-                Lang.t("影响全局动画速度", "Affects all frame animations"),
+                Lang.t("影响实体动画播放速度", "Affects entity animation playback speed"),
                 speedBox
             ),
             Ui.divider(),
             settingRow(
                 Lang.t("始终置顶", "Always on top"),
-                Lang.t("宠物始终在顶部显示", "Pets stay above other windows"),
+                Lang.t("实体始终在顶部显示", "Entities always stay on top"),
                 alwaysOnTop
             ),
             Ui.divider(),
@@ -179,15 +218,39 @@ final class SettingsStage {
             ),
             Ui.divider(),
             settingRow(
+                Lang.t("强制调整", "Force adjustment"),
+                Lang.t("强制使用设置中的数值", "Force the values from settings"),
+                forceAdjustCheck
+            ),
+            Ui.divider(),
+            settingRow(
                 Lang.t("调试", "Debug"),
-                Lang.t("显示调试按钮和实时输出窗口", "Show the debug button and live console window"),
+                Lang.t("启用调试窗口", "Enable the debug window"),
                 debugCheck
             ),
             Ui.divider(),
             settingRow(
-                Lang.t("系统语言", "System language"),
-                Lang.t("切换后立即生效", "Applied immediately"),
-                languageBox
+                Lang.t("隐藏副标题", "Hide subtitle"),
+                Lang.t("隐藏标志下方的副标题", "Hide the subtitle below the logo"),
+                hideSubtitleCheck
+            ),
+            Ui.divider(),
+            settingRow(
+                Lang.t("副标题内容", "Subtitle text"),
+                Lang.t(
+                    "可以修改标志下方的副标题",
+                    "Edit the subtitle below the logo"
+                ),
+                subtitleField
+            ),
+            Ui.divider(),
+            settingRow(
+                Lang.t("自定义样式", "Custom style"),
+                Lang.t(
+                    "修改界面外观",
+                    "Change the interface appearance"
+                ),
+                customCssArea
             )
         );
 
@@ -200,19 +263,41 @@ final class SettingsStage {
 
         HBox actions = new HBox(10, Ui.spacer(), cancel, save);
         actions.setAlignment(Pos.CENTER_LEFT);
+        actions.setMaxWidth(Ui.CONTENT_MAX_WIDTH);
+        actions.setPadding(new Insets(12, 24, 20, 24));
 
-        // 内容自上而下排列，按钮固定在底部
+        // 设置内容放入滚动区域，高度不足时出现纵向滚动条
         VBox content = new VBox(
             18,
             Ui.header("gear", Lang.t("设置", "Settings")),
-            settings,
-            Ui.vspacer(),
-            actions
+            settings
         );
-        content.setPadding(new Insets(24));
+        content.setPadding(new Insets(24, 24, 12, 24));
+        content.setMaxWidth(Ui.CONTENT_MAX_WIDTH);
         content.setMaxHeight(Double.MAX_VALUE);
+        StackPane contentArea = new StackPane(content);
+        contentArea.setAlignment(Pos.TOP_CENTER);
+        contentArea.getStyleClass().add("page");
 
-        return Ui.page(content);
+        ScrollPane scroll = new ScrollPane(contentArea);
+        scroll.getStyleClass().add("page-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setFitToHeight(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setMinHeight(0);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        // 底部操作栏固定在滚动区域下方，窗口高度再小也不会遮住按钮
+        StackPane actionArea = new StackPane(actions);
+        actionArea.setAlignment(Pos.CENTER);
+        actionArea.getStyleClass().add("page");
+        actionArea.setMinHeight(Region.USE_PREF_SIZE);
+
+        VBox layout = new VBox(scroll, actionArea);
+        layout.getStyleClass().add("page");
+        layout.setMaxHeight(Double.MAX_VALUE);
+        return layout;
     }
 
     /**
@@ -220,11 +305,14 @@ final class SettingsStage {
      * 左侧放标题与说明文字，右侧放控件
      */
     private HBox settingRow(String title, String hint, Node control) {
+        Label titleLabel = Ui.fieldTitle(title);
         Label hintLabel = Ui.fieldHint(hint);
-        hintLabel.setWrapText(true);
-        hintLabel.setMaxWidth(210);
-        VBox text = new VBox(3, Ui.fieldTitle(title), hintLabel);
+        // 左侧文本列随行宽伸展，把右侧控件推到最右边；标题与说明在列宽内自动换行
+        titleLabel.setMinWidth(0);
+        hintLabel.setMinWidth(0);
+        VBox text = new VBox(3, titleLabel, hintLabel);
         text.setMinWidth(210);
+        text.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(text, Priority.ALWAYS);
         HBox row = new HBox(16, text, control);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -282,8 +370,15 @@ final class SettingsStage {
         updated.setAlwaysOnTop(alwaysOnTop.isSelected());
         updated.setCloseManagerOnStart(closeManagerOnStart.isSelected());
         updated.setDebugEnabled(debugCheck.isSelected());
+        updated.setForceAdjust(forceAdjustCheck.isSelected());
+        updated.setHideSubtitle(hideSubtitleCheck.isSelected());
+        updated.setSubtitle(subtitleField.getText());
+        updated.setCustomCss(customCssArea.getText());
         updated.setLanguage(languageCode(languageBox.getValue()));
         updated.setDisabledPetIds(originalSettings.disabledPetIds());
+        updated.setEnabledPetIds(originalSettings.enabledPetIds());
+        updated.setDisabledItemIds(originalSettings.disabledItemIds());
+        updated.setEnabledItemIds(originalSettings.enabledItemIds());
         try {
             updated.save(settingsFile);
         } catch (IOException e) {

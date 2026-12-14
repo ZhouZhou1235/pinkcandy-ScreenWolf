@@ -20,12 +20,14 @@ import java.util.List;
  * <pre>
  * data/
  * ├── settings.properties
- * ├── pets/            # 宠物 jar
- * ├── save/            # 每只宠物的存档
+ * ├── entities/        # 实体 jar（宠物、物品等）
+ * ├── save/            # 每个实体的存档
  * └── logs/
  * </pre>
  */
 public final class DataDirectory {
+    // 实体 jar 目录名，宠物与物品等所有实体 jar 都放在这里
+    public static final String ENTITIES_DIR = "entities";
     // 覆盖数据目录的 JVM 系统属性名
     public static final String PROPERTY = "screenwolf.data";
     // 覆盖数据目录的环境变量名
@@ -66,11 +68,11 @@ public final class DataDirectory {
 
     /**
      * 准备子目录
-     * 建立数据目录及 pets、save、logs 三个标准子目录，已存在时直接通过
+     * 建立数据目录及 entities、save、logs 三个标准子目录，已存在时直接通过
      */
     public static void prepare(Path root) throws IOException {
         Files.createDirectories(root);
-        Files.createDirectories(root.resolve("pets"));
+        Files.createDirectories(root.resolve(ENTITIES_DIR));
         Files.createDirectories(root.resolve("save"));
         Files.createDirectories(root.resolve("logs"));
     }

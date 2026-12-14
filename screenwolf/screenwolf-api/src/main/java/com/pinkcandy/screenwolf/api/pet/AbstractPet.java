@@ -1,37 +1,36 @@
 package com.pinkcandy.screenwolf.api.pet;
 
 import com.pinkcandy.screenwolf.api.config.PetConfig;
+import com.pinkcandy.screenwolf.api.entity.DesktopEntity;
+import com.pinkcandy.screenwolf.api.entity.EntityLayer;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.input.InputSnapshot;
-import com.pinkcandy.screenwolf.api.storage.PetStorage;
+import com.pinkcandy.screenwolf.api.signal.EntitySignal;
+import com.pinkcandy.screenwolf.api.signal.Signal;
+import com.pinkcandy.screenwolf.api.signal.SignalBus;
+import com.pinkcandy.screenwolf.api.signal.Signals;
 import com.pinkcandy.screenwolf.api.util.ShakeDetector;
 import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 
-import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Random;
 
 /**
  * 桌宠基类
  *
- * 统一处理加载、心跳、事件分发与卸载的完整生命周期
+ * 继承桌面实体基类 DesktopEntity，在通用生命周期之上提供宠物专属能力
  * <p>子类只需覆盖感兴趣的回调，即可获得以下内置能力：
  * <ul>
  * <li>动画状态机：空闲、悬停、拖拽、眩晕、触摸、行走与休息状态的自动切换</li>
  * <li>指针互动：按住主键拖拽窗口、长按与双击识别、快速摇晃触发眩晕</li>
  * <li>自动运动：定时行走、跟随指针与躲避指针，移动范围始终限制在屏幕工作区内</li>
- * <li>计时工具：after、every、cancel 与 cooldown 等轻量定时能力，全部由心跳驱动，无需额外线程</li>
+ * <li>物品互动：收到物品激活信号后自动走到物品旁，播放触摸动画并回发使用信号</li>
  * <li>环境感知：时间段切换、屏幕区域变化以及用户空闲与回归的通知</li>
  * </ul>
- * <p>生命周期方法 onLoad、onTick、onEvent、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子
+ * 生命周期方法 onLoad、onTick、onEvent、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子；
+ * 定时器、冷却、一次性动画、气泡与随机数等工具由 DesktopEntity 提供
  */
-public abstract class AbstractPet implements Pet {
+public abstract class AbstractPet extends DesktopEntity implements Pet {
     /**
      * 一天中的时段
      *
@@ -66,69 +65,8 @@ public abstract class AbstractPet implements Pet {
         BOTTOM
     }
 
-    /**
-     * 定时任务句柄
-     *
-     * 可在定时任务触发前取消它
-     */
-    public static final class TimerHandle {
-        // 是否已被取消
-        private boolean cancelled;
-
-        /**
-         * 创建实例
-         * 句柄只由内部定时任务持有，外部无法直接实例化
-         */
-        private TimerHandle() {
-        }
-
-        /**
-         * 取消任务
-         * 取消该句柄对应的定时任务，之后不会再触发
-         */
-        public void cancel() {
-            cancelled = true;
-        }
-
-        /**
-         * 判断是否取消
-         * 该句柄对应的任务是否已被取消
-         */
-        public boolean isCancelled() {
-            return cancelled;
-        }
-    }
-
-    /**
-     * 定时任务
-     *
-     * 内部的任务描述，重复间隔为零表示只执行一次
-     */
-    private static final class TimerTask {
-        // 对应的取消句柄
-        private final TimerHandle handle = new TimerHandle();
-        // 到期时执行的动作
-        private final Runnable action;
-        // 重复间隔，零表示一次性任务
-        private final long intervalNanos;
-        // 下一次触发的纳秒时间戳
-        private long nextNanos;
-        // 一次性任务是否已经执行过
-        private boolean fired;
-
-        /**
-         * 创建实例
-         * 接收动作、首次触发时间与重复间隔，并生成对应的取消句柄
-         */
-        private TimerTask(Runnable action, long nextNanos, long intervalNanos) {
-            this.action = action;
-            this.nextNanos = nextNanos;
-            this.intervalNanos = intervalNanos;
-        }
-    }
-
-    // 宠物上下文，加载时写入，卸载后清空
-    private PetContext context;
+    // 宠物上下文，由基类保存，这里只保留类型化访问
+    // 指针与行为状态
     // 拖拽时的抖动检测器，命中后触发眩晕
     private ShakeDetector dragShake;
     // 悬停时的抖动检测器，灵敏度高于拖拽检测器
@@ -149,10 +87,6 @@ public abstract class AbstractPet implements Pet {
     private long dizzyUntilNanos;
     // 触摸反应的结束时刻，纳秒时间戳
     private long touchUntilNanos;
-    // 一次性动画的结束时刻，纳秒时间戳
-    private long oneShotUntilNanos;
-    // 正在播放的一次性动画名，为空表示没有一次性动画
-    private String oneShotAnimation;
 
     // 上一次自动转向的纳秒时间戳，用于限制转向频率
     private long lastFacingNanos;
@@ -172,14 +106,24 @@ public abstract class AbstractPet implements Pet {
     // 自动转向的最小间隔，单位纳秒
     private long facingIntervalNanos;
 
-    // 随机数源，供随机取数与概率判断使用
-    private final Random random = new Random();
-    // 当前存活的定时任务
-    private final List<TimerTask> timers = new ArrayList<>();
-    // 冷却表，键为自定义名称，值为可再次使用的纳秒时间戳
-    private final Map<String, Long> cooldowns = new HashMap<>();
-    // 一次性动画结束后的回调，可为空
-    private Runnable oneShotFinished;
+    // 是否启用物品互动，来自 behavior.interactItems 配置
+    private boolean interactItemsEnabled;
+    // 走向物品的速度，单位像素每秒
+    private double itemInteractSpeed;
+    // 允许走向物品的最远距离，超出后忽略激活信号
+    private double itemInteractRange;
+    // 同一个物品的使用冷却，单位毫秒
+    private long itemCooldownMillis;
+    // 到达物品旁后至少保持朝向物品的时长，单位纳秒
+    private long itemFacingLingerNanos;
+    // 移动中的物品中心与宠物中心距离小于等于该值时立即触发互动，单位像素
+    private double itemCatchDistance;
+    // 正在前往使用的物品 id，为空表示没有待完成的物品互动
+    private String pendingItemId;
+    // 等待互动的物品中心横坐标，用于朝向
+    private double pendingItemX;
+    // 物品互动期间锁定朝向的截止时刻，纳秒时间戳；Long.MAX_VALUE 表示正在前往物品途中
+    private long itemFacingUntilNanos;
 
     // 长按判定阈值，单位毫秒
     private long longPressMillis;
@@ -193,8 +137,6 @@ public abstract class AbstractPet implements Pet {
     private boolean pressMoved;
     // 是否屏蔽紧接着的一次点击，长按与拖拽后置位
     private boolean suppressNextClick;
-    // 最近一次交互的纳秒时间戳，任何事件都会刷新
-    private long lastInteractionNanos;
     // 空闲多久后触发 onIdle，单位毫秒，Long.MAX_VALUE 表示永不触发
     private long idleNotifyMillis;
     // 是否已经通知过空闲，避免重复回调
@@ -203,8 +145,6 @@ public abstract class AbstractPet implements Pet {
     private long lastEnvironmentNanos;
     // 上一次记录的时间段
     private TimePeriod lastTimePeriod;
-    // 最近一次取得的屏幕工作区，避免频繁查询
-    private ScreenArea cachedScreen = ScreenArea.EMPTY;
 
     // 是否正在执行定时行走
     private boolean moving;
@@ -232,16 +172,48 @@ public abstract class AbstractPet implements Pet {
     private double avoidDistance;
 
     /**
-     * 加载宠物
-     * 初始化全部行为参数并建立上下文，重复加载会抛出异常；结束时依次调用 onInit 与 onReady 并刷新动画
+     * 获取宠物上下文
+     * 把基类上下文收窄为 PetContext
      */
     @Override
-    public final void onLoad(PetContext context) {
-        if (this.context != null) {
-            throw new IllegalStateException("宠物已经加载过了: " + context.id());
-        }
-        this.context = Objects.requireNonNull(context, "context");
-        PetConfig config = context.config();
+    public PetContext context() {
+        return (PetContext) requireContext();
+    }
+
+    /**
+     * 获取宠物视图
+     * 返回宠物窗口视图
+     */
+    @Override
+    public PetView view() {
+        return context().view();
+    }
+
+    /**
+     * 获取宠物描述
+     * 返回加载时解析的宠物描述
+     */
+    @Override
+    public PetDescriptor descriptor() {
+        return context().descriptor();
+    }
+
+    /**
+     * 获取渲染层
+     * 宠物固定位于宠物层
+     */
+    @Override
+    public EntityLayer layer() {
+        return EntityLayer.PET;
+    }
+
+    /**
+     * 读取配置
+     * 在基类上下文就绪后调用，初始化行为参数、环境快照并订阅物品信号
+     */
+    @Override
+    protected void onConfigure() {
+        PetConfig config = config();
         this.facePointerEnabled = config.getBoolean("behavior.facePointer", true);
         this.restAfterNanos = secondsToNanos(config.getDouble("behavior.restAfterSeconds", 180));
         this.dizzyNanos = secondsToNanos(config.getDouble("behavior.dizzySeconds", 2.0));
@@ -256,41 +228,77 @@ public abstract class AbstractPet implements Pet {
         this.dragShake = new ShakeDetector(amplitude, reversals, windowMillis);
         this.hoverShake = new ShakeDetector(Math.max(16, amplitude * 0.75), reversals, windowMillis);
 
-        long now = context.input().nowNanos();
-        this.lastInteractionNanos = now;
+        this.interactItemsEnabled = config.getBoolean("behavior.interactItems", true);
+        this.itemInteractSpeed = Math.max(12.0, config.getDouble("behavior.itemInteractSpeed", 180.0));
+        this.itemInteractRange = Math.max(0.0, config.getDouble("behavior.itemInteractRange", 600.0));
+        this.itemCooldownMillis = Math.max(0L, (long) (config.getDouble("behavior.itemCooldownSeconds", 1.5) * 1000));
+        this.itemFacingLingerNanos = secondsToNanos(config.getDouble("behavior.itemFacingSeconds", 2.0));
+        this.itemCatchDistance = Math.max(0.0, config.getDouble("behavior.itemCatchDistance", 72.0));
+
+        long now = input().nowNanos();
         this.lastEnvironmentNanos = now;
-        ScreenArea initialScreen = context.view().workArea();
+        ScreenArea initialScreen = view().workArea();
         this.cachedScreen = initialScreen == null ? ScreenArea.EMPTY : initialScreen;
         this.lastTimePeriod = timePeriod();
 
-        onInit();
-        onReady();
-        updateAnimation(context.input().nowNanos());
+        // 订阅物品信号，订阅会在卸载时由基类统一清理
+        if (interactItemsEnabled) {
+            SignalBus bus = signals();
+            bus.subscribe(Signals.ITEM_ACTIVATED, this::onItemActivatedSignal);
+            bus.subscribe(Signals.ITEM_LANDED, this::onItemActivatedSignal);
+            bus.subscribe(Signals.ITEM_MOVING, this::onItemMovingSignal);
+            bus.subscribe(Signals.ITEM_GRABBED, this::onItemGrabbedSignal);
+            bus.subscribe(Signals.ITEM_REMOVED, this::onItemRemovedSignal);
+        }
     }
 
     /**
-     * 每帧心跳
-     * 依次驱动输入轮询、自动转向、移动、定时器、环境检查与动画刷新，最后交给 onTickPet
+     * 宠物加载入口
+     * 由具体实体接口声明，转交桌面实体基类的 load 统一处理
+     */
+    @Override
+    public final void onLoad(PetContext context) {
+        load(context);
+    }
+
+    /**
+     * 每帧心跳入口
+     * 由具体实体接口声明，转交桌面实体基类的 tick 统一处理
      */
     @Override
     public final void onTick(long deltaNanos) {
-        long now = context.input().nowNanos();
+        tick(deltaNanos);
+    }
+
+    /**
+     * 每帧处理
+     * 依次驱动输入轮询、自动转向、移动、环境检查与动画刷新，最后交给 onTickPet
+     */
+    @Override
+    protected void onTickEntity(long deltaNanos, long now) {
         pollGlobalInput(now);
         updateFacing(now);
         updateMotion(now, deltaNanos);
-        updateTimers(now);
         updateEnvironment(now);
         updateAnimation(now);
         onTickPet(deltaNanos);
     }
 
     /**
-     * 事件分发
-     * 统一刷新交互时间，再按事件类型调用对应回调，最后调用 onAnyEvent
+     * 事件分发入口
+     * 由具体实体接口声明，转交桌面实体基类的 event 统一处理
      */
     @Override
     public final void onEvent(PetEvent event) {
-        lastInteractionNanos = context.input().nowNanos();
+        event(event);
+    }
+
+    /**
+     * 处理事件
+     * 按事件类型调用对应回调，最后调用 onAnyEvent
+     */
+    @Override
+    protected void onEventEntity(PetEvent event) {
         switch (event) {
             case PetEvent.PointerEntered e -> onPointerEntered(e);
             case PetEvent.PointerExited e -> onPointerExited(e);
@@ -309,24 +317,48 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 卸载宠物
-     * 先调用 onUnloadPet，再清理定时任务与冷却表并解除上下文引用
+     * 宠物卸载入口
+     * 由具体实体接口声明，转交桌面实体基类的 unload 统一处理
      */
     @Override
     public final void onUnload() {
-        try {
-            onUnloadPet();
-        } finally {
-            timers.clear();
-            cooldowns.clear();
-            context = null;
-        }
+        unload();
+    }
+
+    /**
+     * 卸载前处理
+     * 清除未完成的物品互动，再调用 onUnloadPet
+     */
+    @Override
+    protected void onUnloadEntity() {
+        pendingItemId = null;
+        itemFacingUntilNanos = 0L;
+        onUnloadPet();
+    }
+
+    /**
+     * 处理信号
+     * 先处理内置物品互动信号，再交给 onSignal 钩子
+     */
+    @Override
+    protected void onSignalEntity(Signal signal) {
+        handleInteractionSignal(signal);
+        onSignal(signal);
+    }
+
+    /**
+     * 响应信号
+     * 子类覆盖以处理订阅到的信号
+     */
+    @Override
+    protected void onSignal(Signal signal) {
     }
 
     /**
      * 初始化
      * 在上下文与行为参数就绪后、首次 onReady 之前调用
      */
+    @Override
     protected void onInit() {
     }
 
@@ -334,6 +366,7 @@ public abstract class AbstractPet implements Pet {
      * 响应就绪
      * 在 onInit 之后、首次动画刷新之前调用，适合播放开场动画
      */
+    @Override
     protected void onReady() {
     }
 
@@ -371,7 +404,9 @@ public abstract class AbstractPet implements Pet {
      */
     protected void onPointerEntered(PetEvent.PointerEntered event) {
         pointerInside = true;
-        faceTo(event.x());
+        if (!isFacingLocked(input().nowNanos())) {
+            faceTo(event.x());
+        }
         play(animationFocus());
     }
 
@@ -381,7 +416,7 @@ public abstract class AbstractPet implements Pet {
      */
     protected void onPointerExited(PetEvent.PointerExited event) {
         pointerInside = false;
-        updateAnimation(context.input().nowNanos());
+        updateAnimation(input().nowNanos());
     }
 
     /**
@@ -389,10 +424,11 @@ public abstract class AbstractPet implements Pet {
      * 未处于拖拽时转向，并检测悬停抖动以触发眩晕
      */
     protected void onPointerMoved(PetEvent.PointerMoved event) {
-        if (!dragging) {
+        // 自行移动或正在与物品互动时保持当前朝向，不跟随鼠标翻转
+        if (!dragging && !isFacingLocked(input().nowNanos())) {
             faceTo(event.x());
         }
-        if (hoverShake.accept(event.x(), context.input().nowNanos())) {
+        if (hoverShake.accept(event.x(), input().nowNanos())) {
             onShaken(new PetEvent.Shaken(true));
         }
     }
@@ -407,11 +443,13 @@ public abstract class AbstractPet implements Pet {
         }
         pressed = true;
         dragging = true;
+        pendingItemId = null;
+        itemFacingUntilNanos = 0L;
         stopMoving();
         grabOffsetX = event.x() - view().x();
         grabOffsetY = event.y() - view().y();
         dragShake.reset();
-        pressStartNanos = context.input().nowNanos();
+        pressStartNanos = input().nowNanos();
         pressStartX = event.x();
         pressStartY = event.y();
         pressMoved = false;
@@ -428,7 +466,7 @@ public abstract class AbstractPet implements Pet {
         if (event.button() != PetEvent.Button.PRIMARY) {
             return;
         }
-        long now = context.input().nowNanos();
+        long now = input().nowNanos();
         long held = pressStartNanos == 0L ? 0L : now - pressStartNanos;
         boolean longPress = pressed && !pressMoved && held >= longPressMillis;
         pressed = false;
@@ -456,7 +494,7 @@ public abstract class AbstractPet implements Pet {
             pressMoved = true;
         }
         view().moveTo(event.x() - grabOffsetX, event.y() - grabOffsetY);
-        if (dragShake.accept(event.x(), context.input().nowNanos())) {
+        if (dragShake.accept(event.x(), input().nowNanos())) {
             onShaken(new PetEvent.Shaken(true));
         }
     }
@@ -633,9 +671,10 @@ public abstract class AbstractPet implements Pet {
      * 推导目标动画
      * 按优先级选择当前应播放的动画：一次性动画、眩晕、拖拽、触摸、行走、悬停、休息，最后回落到空闲
      */
+    @Override
     protected String desiredAnimation(long nowNanos) {
-        if (oneShotAnimation != null && nowNanos < oneShotUntilNanos) {
-            return oneShotAnimation;
+        if (oneShotActive(nowNanos)) {
+            return oneShotName();
         }
         if (nowNanos < dizzyUntilNanos) {
             return animationDizzy();
@@ -659,96 +698,11 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 播放动画
-     * 名称为空或资源不存在时自动回退，与当前动画相同则跳过
-     */
-    protected void play(String animation) {
-        String resolved = resolveAnimationName(animation);
-        if (resolved == null) {
-            return;
-        }
-        if (!resolved.equals(view().currentAnimation())) {
-            view().play(resolved);
-        }
-    }
-
-    /**
-     * 播放一次性动画
-     * 按时长播放一次，结束后回到状态机推导的动画，不执行回调
-     */
-    protected void playOnce(String animation, long millis) {
-        playOnce(animation, millis, null);
-    }
-
-    /**
-     * 播放一次性动画并回调
-     * 按时长播放一次，结束后执行回调，可用于串联动画序列
-     */
-    protected void playOnce(String animation, long millis, Runnable onFinished) {
-        String resolved = resolveAnimationName(animation);
-        if (resolved == null) {
-            return;
-        }
-        oneShotAnimation = resolved;
-        oneShotUntilNanos = context.input().nowNanos() + Math.max(1, millis) * 1_000_000L;
-        oneShotFinished = onFinished;
-        play(resolved);
-    }
-
-    /**
-     * 依次播放动画
-     * 每段默认持续一秒
-     */
-    protected final void playSequence(String... animations) {
-        playSequence(1000L, animations);
-    }
-
-    /**
-     * 依次播放动画并计时
-     * 每段持续指定毫秒数，前一段结束才播放下一段
-     */
-    protected final void playSequence(long millisPerAnimation, String... animations) {
-        if (animations == null || animations.length == 0) {
-            return;
-        }
-        playSequenceStep(0, Math.max(1, millisPerAnimation), animations);
-    }
-
-    /**
-     * 推进动画序列
-     * 播放第 index 段，并在该段结束后递归处理下一段
-     */
-    private void playSequenceStep(int index, long millis, String[] animations) {
-        if (index >= animations.length) {
-            return;
-        }
-        playOnce(animations[index], millis, () -> playSequenceStep(index + 1, millis, animations));
-    }
-
-    /**
-     * 停止一次性动画
-     * 清除一次性动画及其回调，并按当前状态恢复
-     */
-    protected void stopAnimation() {
-        oneShotAnimation = null;
-        oneShotFinished = null;
-        updateAnimation(context.input().nowNanos());
-    }
-
-    /**
-     * 判断动画播放中
-     * 视图当前是否正在播放指定动画
-     */
-    protected boolean isPlaying(String animation) {
-        return animation != null && animation.equals(view().currentAnimation());
-    }
-
-    /**
      * 进入眩晕
      * 设置眩晕结束时刻并立即切换动画，已在眩晕中则忽略
      */
     protected void enterDizzy() {
-        long now = context.input().nowNanos();
+        long now = input().nowNanos();
         if (now < dizzyUntilNanos) {
             return;
         }
@@ -761,7 +715,7 @@ public abstract class AbstractPet implements Pet {
      * 更新结束时刻并播放触摸动画
      */
     protected void touch() {
-        touchUntilNanos = context.input().nowNanos() + touchNanos;
+        touchUntilNanos = input().nowNanos() + touchNanos;
         play(animationTouch());
     }
 
@@ -779,9 +733,17 @@ public abstract class AbstractPet implements Pet {
      * 仅在启用自动朝向时生效，让宠物面向当前指针
      */
     protected void facePointer() {
-        if (facePointerEnabled) {
+        if (facePointerEnabled && !isFacingLocked(input().nowNanos())) {
             faceTo(input().pointerX());
         }
+    }
+
+    /**
+     * 判断朝向是否被锁定
+     * 宠物自行移动、正在前往物品或正在使用物品时，朝向由移动与互动逻辑决定，不跟随鼠标翻转
+     */
+    protected final boolean isFacingLocked(long nowNanos) {
+        return isMoving() || pendingItemId != null || nowNanos < itemFacingUntilNanos;
     }
 
     /**
@@ -790,57 +752,6 @@ public abstract class AbstractPet implements Pet {
      */
     protected void moveTo(double x, double y) {
         view().moveTo(x, y);
-    }
-
-    /**
-     * 显示气泡
-     * 在头顶显示三秒气泡文字
-     */
-    protected void showBubble(String text) {
-        context.showBubble(text, 3000);
-    }
-
-    /**
-     * 显示气泡指定时长
-     * 在头顶显示指定时长的气泡文字
-     */
-    protected void showBubble(String text, long millis) {
-        context.showBubble(text, millis);
-    }
-
-    /**
-     * 输出日志
-     * 向宠物日志写入一条消息
-     */
-    protected void log(String message) {
-        context.log(message);
-    }
-
-    /**
-     * 说话
-     * 让宠物说一句话，气泡显示三秒
-     */
-    protected void say(String text) {
-        showBubble(text, 3000);
-    }
-
-    /**
-     * 说话指定时长
-     * 让宠物说一句话，并指定气泡显示的毫秒数
-     */
-    protected void say(String text, long millis) {
-        showBubble(text, millis);
-    }
-
-    /**
-     * 随机说一句
-     * 从候选台词中随机挑一句显示，候选为空时什么也不做
-     */
-    protected void sayRandom(String... lines) {
-        String line = pick(lines);
-        if (line != null) {
-            say(line);
-        }
     }
 
     /**
@@ -868,7 +779,7 @@ public abstract class AbstractPet implements Pet {
         moving = true;
         following = false;
         avoiding = false;
-        moveStartNanos = context.input().nowNanos();
+        moveStartNanos = input().nowNanos();
         moveDurationNanos = durationMillis * 1_000_000L;
         moveStartX = view().x();
         moveStartY = view().y();
@@ -979,6 +890,7 @@ public abstract class AbstractPet implements Pet {
             if (progress >= 1) {
                 moveToClamped(moveTargetX, moveTargetY);
                 moving = false;
+                finishItemInteraction(now);
             } else {
                 double x = moveStartX + (moveTargetX - moveStartX) * progress;
                 double y = moveStartY + (moveTargetY - moveStartY) * progress;
@@ -1018,18 +930,6 @@ public abstract class AbstractPet implements Pet {
             y = area.clampY(y, view().height());
         }
         view().moveTo(x, y);
-    }
-
-    /**
-     * 获取屏幕区域
-     * 返回当前屏幕工作区，结果会被缓存，变化时由 updateEnvironment 刷新
-     */
-    protected final ScreenArea screen() {
-        if (cachedScreen.isEmpty()) {
-            ScreenArea area = view().workArea();
-            cachedScreen = area == null ? ScreenArea.EMPTY : area;
-        }
-        return cachedScreen;
     }
 
     /**
@@ -1127,137 +1027,6 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 延迟执行
-     * 指定毫秒后执行一次任务，返回的句柄可用于提前取消
-     */
-    protected final TimerHandle after(long millis, Runnable task) {
-        long now = context.input().nowNanos();
-        TimerTask timer = new TimerTask(task, now + Math.max(1, millis) * 1_000_000L, 0L);
-        timers.add(timer);
-        return timer.handle;
-    }
-
-    /**
-     * 重复执行
-     * 每隔指定毫秒执行一次任务，返回的句柄可用于取消
-     */
-    protected final TimerHandle every(long millis, Runnable task) {
-        long now = context.input().nowNanos();
-        long interval = Math.max(1, millis) * 1_000_000L;
-        TimerTask timer = new TimerTask(task, now + interval, interval);
-        timers.add(timer);
-        return timer.handle;
-    }
-
-    /**
-     * 取消定时任务
-     * 用于 after 或 every 返回的句柄，空句柄会被忽略
-     */
-    protected final void cancel(TimerHandle handle) {
-        if (handle != null) {
-            handle.cancel();
-        }
-    }
-
-    /**
-     * 判断冷却并计时
-     * 按名称判断，仍在冷却时返回真，冷却结束时重新计时并返回假
-     */
-    protected final boolean cooldown(String key, long millis) {
-        long now = context.input().nowNanos();
-        Long next = cooldowns.get(key);
-        if (next != null && now < next) {
-            return true;
-        }
-        cooldowns.put(key, now + Math.max(1, millis) * 1_000_000L);
-        return false;
-    }
-
-    /**
-     * 判断冷却是否结束
-     * 指定名称的冷却是否已经结束，不会改变状态
-     */
-    protected final boolean isReady(String key) {
-        Long next = cooldowns.get(key);
-        return next == null || context.input().nowNanos() >= next;
-    }
-
-    /**
-     * 生成随机整数
-     * 返回 min 到 max 之间的整数，两端都包含，区间非法时直接返回 min
-     */
-    protected final int randomInt(int min, int max) {
-        if (max <= min) {
-            return min;
-        }
-        return min + random.nextInt(max - min + 1);
-    }
-
-    /**
-     * 按概率返回真假
-     * 概率不大于零恒为假，不小于一恒为真
-     */
-    protected final boolean chance(double probability) {
-        if (probability <= 0) {
-            return false;
-        }
-        if (probability >= 1) {
-            return true;
-        }
-        return random.nextDouble() < probability;
-    }
-
-    /**
-     * 随机挑选一个值
-     * 空值会被忽略，全部为空时返回空
-     */
-    @SafeVarargs
-    protected final <T> T pick(T... values) {
-        if (values == null || values.length == 0) {
-            return null;
-        }
-        List<T> candidates = new ArrayList<>(values.length);
-        for (T value : values) {
-            if (value != null) {
-                candidates.add(value);
-            }
-        }
-        if (candidates.isEmpty()) {
-            return null;
-        }
-        return candidates.get(random.nextInt(candidates.size()));
-    }
-
-    /**
-     * 推进定时器
-     * 触发所有到期任务，重复任务顺延到下一周期，一次性任务执行后移除
-     */
-    private void updateTimers(long now) {
-        List<TimerTask> due = new ArrayList<>();
-        for (TimerTask timer : timers) {
-            if (!timer.handle.cancelled && now >= timer.nextNanos) {
-                due.add(timer);
-            }
-        }
-        for (TimerTask timer : due) {
-            if (timer.handle.cancelled) {
-                continue;
-            }
-            if (timer.intervalNanos > 0) {
-                timer.nextNanos = now + timer.intervalNanos;
-            } else {
-                timer.fired = true;
-            }
-            try {
-                timer.action.run();
-            } catch (Throwable error) {
-                log("定时任务失败：" + error);
-            }
-        }
-        timers.removeIf(timer -> timer.handle.cancelled || timer.fired);
-    }
-
-    /**
      * 检查环境
      * 每秒检查一次屏幕区域、时间段与用户空闲状态，变化时回调
      */
@@ -1330,70 +1099,6 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 获取当前毫秒时间
-     * 返回系统当前时间，单位毫秒
-     */
-    protected final long nowMillis() {
-        return System.currentTimeMillis();
-    }
-
-    /**
-     * 获取今天纪元天数
-     * 返回今天的纪元天数，可用于按天记录或判断跨天
-     */
-    protected final long todayEpochDay() {
-        return LocalDate.now().toEpochDay();
-    }
-
-    /**
-     * 获取上下文
-     * 返回宠物上下文，未加载或已卸载时抛出异常
-     */
-    protected final PetContext context() {
-        return requireContext();
-    }
-
-    /**
-     * 获取视图
-     * 用于播放动画与移动窗口
-     */
-    protected final PetView view() {
-        return requireContext().view();
-    }
-
-    /**
-     * 获取配置
-     * 用于读取行为参数与自定义键值
-     */
-    protected final PetConfig config() {
-        return requireContext().config();
-    }
-
-    /**
-     * 获取存储
-     * 用于保存自定义数据
-     */
-    protected final PetStorage storage() {
-        return requireContext().storage();
-    }
-
-    /**
-     * 获取输入快照
-     * 提供指针位置、空闲时间与时间戳
-     */
-    protected final InputSnapshot input() {
-        return requireContext().input();
-    }
-
-    /**
-     * 获取描述信息
-     * 包含动画表与元数据
-     */
-    protected final PetDescriptor descriptor() {
-        return requireContext().descriptor();
-    }
-
-    /**
      * 判断指针在内
      * 指针是否位于宠物窗口内
      */
@@ -1407,22 +1112,6 @@ public abstract class AbstractPet implements Pet {
      */
     public final boolean isHovered() {
         return pointerInside;
-    }
-
-    /**
-     * 获取交互间隔毫秒
-     * 距离最近一次交互已经过去的毫秒数
-     */
-    public final long lastInteractionMillis() {
-        return Math.max(0L, (context.input().nowNanos() - lastInteractionNanos) / 1_000_000L);
-    }
-
-    /**
-     * 判断是否可交互
-     * 距最近一次交互是否已超过指定的冷却毫秒数
-     */
-    public final boolean canInteract(long cooldownMillis) {
-        return lastInteractionMillis() >= Math.max(0, cooldownMillis);
     }
 
     /**
@@ -1474,7 +1163,7 @@ public abstract class AbstractPet implements Pet {
      * 是否处于眩晕持续时间内，未加载时返回假
      */
     public final boolean isDizzy() {
-        return context != null && context.input().nowNanos() < dizzyUntilNanos;
+        return isLoaded() && input().nowNanos() < dizzyUntilNanos;
     }
 
     /**
@@ -1506,7 +1195,7 @@ public abstract class AbstractPet implements Pet {
      * 比对按键与鼠标的累计计数，变化时分别派发活动事件，首帧只记录基线
      */
     private void pollGlobalInput(long now) {
-        InputSnapshot input = context.input();
+        InputSnapshot input = input();
         long keys = input.keyPressCount();
         long mice = input.mousePressCount();
         if (lastKeyCount < 0) {
@@ -1531,7 +1220,8 @@ public abstract class AbstractPet implements Pet {
      * 按配置的间隔朝向指针，拖拽中或关闭该行为时跳过
      */
     private void updateFacing(long now) {
-        if (!facePointerEnabled || dragging) {
+        // 自行移动或正在与物品互动时朝向由移动与互动逻辑决定，不被鼠标位置覆盖
+        if (!facePointerEnabled || dragging || isFacingLocked(now)) {
             return;
         }
         if (now - lastFacingNanos < facingIntervalNanos) {
@@ -1542,79 +1232,207 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 刷新动画
-     * 结束到期的一次性动画并执行其回调，再按状态机选择动画
-     */
-    private void updateAnimation(long now) {
-        if (context == null) {
-            return;
-        }
-        if (oneShotAnimation != null && now >= oneShotUntilNanos) {
-            Runnable finished = oneShotFinished;
-            oneShotAnimation = null;
-            oneShotFinished = null;
-            if (finished != null) {
-                try {
-                    finished.run();
-                } catch (Throwable error) {
-                    log("一次性动画回调失败：" + error);
-                }
-            }
-        }
-        play(desiredAnimation(now));
-    }
-
-    /**
-     * 解析动画名
-     * 把名称规整为实际存在的动画，依次回退到默认动画与任意可用动画
-     */
-    private String resolveAnimationName(String animation) {
-        PetDescriptor descriptor = descriptor();
-        String candidate = animation;
-        if (candidate == null || candidate.isBlank()) {
-            candidate = descriptor.defaultAnimation();
-        }
-        if (descriptor.hasAnimation(candidate)) {
-            return candidate;
-        }
-        if (descriptor.hasAnimation(descriptor.defaultAnimation())) {
-            return descriptor.defaultAnimation();
-        }
-        return descriptor.animations().keySet().stream().findFirst().orElse(null);
-    }
-
-    /**
-     * 挑选可用动画
-     * 返回第一个存在的动画名，都不存在时返回首选名
-     */
-    private String firstAvailable(String preferred, String... fallbacks) {
-        if (preferred != null && descriptor().hasAnimation(preferred)) {
-            return preferred;
-        }
-        for (String fallback : fallbacks) {
-            if (descriptor().hasAnimation(fallback)) {
-                return fallback;
-            }
-        }
-        return preferred;
-    }
-
-    /**
-     * 校验上下文
-     * 返回宠物上下文，未加载或已卸载时抛出异常
-     */
-    private PetContext requireContext() {
-        if (context == null) {
-            throw new IllegalStateException("宠物尚未加载或已经卸载");
-        }
-        return context;
-    }
-
-    /**
      * 秒换算成纳秒
      * 把秒数换算成纳秒，负数按零处理
      */
     private static long secondsToNanos(double seconds) {
         return (long) (Math.max(0.0, seconds) * 1_000_000_000L);
+    }
+
+    /**
+     * 分发物品互动信号
+     * 物品被点击激活或被抛出后停稳时都尝试靠近互动，物品移除时取消未完成的互动，
+     * 其余信号留给 onSignal 钩子
+     */
+    private void handleInteractionSignal(Signal signal) {
+        if (!interactItemsEnabled || signal == null) {
+            return;
+        }
+        if (Signals.ITEM_ACTIVATED.equals(signal.name()) || Signals.ITEM_LANDED.equals(signal.name())) {
+            onItemActivatedSignal(signal);
+        } else if (Signals.ITEM_MOVING.equals(signal.name())) {
+            onItemMovingSignal(signal);
+        } else if (Signals.ITEM_GRABBED.equals(signal.name())) {
+            onItemGrabbedSignal(signal);
+        } else if (Signals.ITEM_REMOVED.equals(signal.name())) {
+            onItemRemovedSignal(signal);
+        }
+    }
+
+    /**
+     * 处理移动中的物品信号
+     * 进入可互动范围的宠物会朝物品当前位置移动；物品靠近到捕捉距离内时立即触发互动
+     */
+    private void onItemMovingSignal(Signal signal) {
+        if (!interactItemsEnabled || !(signal.payload() instanceof EntitySignal item)) {
+            return;
+        }
+        if (!"item".equals(item.kind()) || item.entityId().equals(id())) {
+            return;
+        }
+        if (dragging || isDizzy()) {
+            return;
+        }
+        // 冷却中或刚被玩家抓取过的物品不响应
+        if (!isReady("item-use:" + item.entityId())) {
+            return;
+        }
+        double petCenterX = view().x() + view().width() / 2.0;
+        double petCenterY = view().y() + view().height() / 2.0;
+        double distance = Math.hypot(item.centerX() - petCenterX, item.centerY() - petCenterY);
+        if (distance > itemInteractRange) {
+            // 物品飞出可互动范围后放弃正在进行的追赶
+            if (item.entityId().equals(pendingItemId)) {
+                pendingItemId = null;
+                itemFacingUntilNanos = 0L;
+                stopMoving();
+            }
+            return;
+        }
+        if (distance <= itemCatchDistance) {
+            catchMovingItem(item);
+        } else {
+            startItemInteraction(item);
+        }
+    }
+
+    /**
+     * 立即与移动中的物品互动
+     * 物品靠近到捕捉距离内时停止移动，朝向物品并播放触摸动画，同时向物品发送使用信号
+     */
+    private void catchMovingItem(EntitySignal item) {
+        long now = input().nowNanos();
+        String itemId = item.entityId();
+        if (cooldown("item-use:" + itemId, itemCooldownMillis)) {
+            return;
+        }
+        pendingItemId = null;
+        stopMoving();
+        faceTo(item.centerX());
+        touch();
+        itemFacingUntilNanos = Math.max(touchUntilNanos, now + itemFacingLingerNanos);
+        sendItemUsed(itemId);
+    }
+
+    /**
+     * 处理物品被点击或拖拽的信号
+     * 宠物正在前往该物品时，玩家按下物品即停止靠近，并暂时忽略该物品随后的激活与落点信号，
+     * 避免松手后的点击或投掷又让宠物立刻重新靠近
+     */
+    private void onItemGrabbedSignal(Signal signal) {
+        if (pendingItemId == null
+            || !(signal.payload() instanceof EntitySignal item)
+            || !"item".equals(item.kind())
+            || !pendingItemId.equals(item.entityId())) {
+            return;
+        }
+        String itemId = pendingItemId;
+        pendingItemId = null;
+        itemFacingUntilNanos = 0L;
+        stopMoving();
+        cooldown("item-use:" + itemId, Math.max(1000L, itemCooldownMillis));
+    }
+
+    /**
+     * 处理物品激活或落点信号
+     * 收到物品被点击激活、被抛出后停稳的广播后，如果物品在可互动距离内就准备走向它
+     */
+    private void onItemActivatedSignal(Signal signal) {
+        if (!interactItemsEnabled || !(signal.payload() instanceof EntitySignal item)) {
+            return;
+        }
+        if (!"item".equals(item.kind()) || item.entityId().equals(id())) {
+            return;
+        }
+        if (dragging || isDizzy()) {
+            return;
+        }
+        // 拖拽、眩晕或正在等待该物品冷却时忽略重复激活
+        if (!isReady("item-use:" + item.entityId())) {
+            return;
+        }
+        startItemInteraction(item);
+    }
+
+    /**
+     * 处理物品移除信号
+     * 正在前往的物品被移除时取消行走
+     */
+    private void onItemRemovedSignal(Signal signal) {
+        if (pendingItemId != null
+            && signal.payload() instanceof EntitySignal item
+            && pendingItemId.equals(item.entityId())) {
+            pendingItemId = null;
+            itemFacingUntilNanos = 0L;
+            stopMoving();
+        }
+    }
+
+    /**
+     * 开始走向物品
+     * 目标位置让宠物中心对准物品中心、脚底对齐物品底边，距离过远时忽略
+     */
+    private void startItemInteraction(EntitySignal item) {
+        double petCenterX = view().x() + view().width() / 2.0;
+        double petCenterY = view().y() + view().height() / 2.0;
+        double distance = Math.hypot(item.centerX() - petCenterX, item.centerY() - petCenterY);
+        if (distance > itemInteractRange) {
+            return;
+        }
+        double targetX = item.centerX() - view().width() / 2.0;
+        double targetY = item.bottom() - view().height();
+        pendingItemId = item.entityId();
+        pendingItemX = item.centerX();
+        // 从出发到互动结束都锁定朝向，途中和停留时都不被鼠标位置翻转
+        itemFacingUntilNanos = Long.MAX_VALUE;
+        faceTo(pendingItemX);
+        walkTo(targetX, targetY, itemInteractSpeed);
+    }
+
+    /**
+     * 完成物品互动
+     * 走到物品旁后清除待办，进入使用冷却，播放触摸反应并向物品定向发送使用信号
+     */
+    private void finishItemInteraction(long now) {
+        String itemId = pendingItemId;
+        pendingItemId = null;
+        if (itemId == null) {
+            itemFacingUntilNanos = 0L;
+            return;
+        }
+        if (cooldown("item-use:" + itemId, itemCooldownMillis)) {
+            itemFacingUntilNanos = 0L;
+            return;
+        }
+        // 到达物品旁后保持移动时面向物品的朝向，直到触摸动画与设定的停留时间结束
+        touch();
+        itemFacingUntilNanos = Math.max(touchUntilNanos, now + itemFacingLingerNanos);
+        sendItemUsed(itemId);
+    }
+
+    /**
+     * 发送使用物品信号
+     * 向物品定向发送包含宠物当前位置的 item.used 信号，并调用互动回调记录日志
+     */
+    private void sendItemUsed(String itemId) {
+        EntitySignal self = new EntitySignal(
+            id(),
+            "pet",
+            "used",
+            view().x(),
+            view().y(),
+            view().width(),
+            view().height()
+        );
+        signals().sendTo(itemId, Signals.ITEM_USED, self);
+        onItemInteracted(itemId);
+        log("与物品互动：" + itemId);
+    }
+
+    /**
+     * 响应物品互动
+     * 宠物走到物品旁并发出使用信号后调用，子类可覆盖以播放额外动画或说话
+     */
+    protected void onItemInteracted(String itemId) {
     }
 }

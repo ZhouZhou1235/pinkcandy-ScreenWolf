@@ -1,7 +1,8 @@
 package com.pinkcandy.screenwolf;
 
-import com.pinkcandy.screenwolf.loader.LoadedPet;
-import com.pinkcandy.screenwolf.loader.PetDirectory;
+import com.pinkcandy.screenwolf.api.entity.EntityKind;
+import com.pinkcandy.screenwolf.loader.LoadedEntity;
+import com.pinkcandy.screenwolf.loader.EntityDirectory;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -14,6 +15,7 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.image.Image;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -44,17 +46,17 @@ final class PetsStage {
     // 宠物管理窗口
     private final Stage stage = new Stage();
     // 宠物目录服务，负责扫描、导入与删除
-    private final PetDirectory directory;
+    private final EntityDirectory directory;
     // 当前设置，用于读取并保存宠物的启用状态
     private final AppSettings settings;
     // 配置文件路径，保存启用状态时写回该文件
     private final Path settingsFile;
     // 宠物列表视图
-    private final ListView<LoadedPet> petList = new ListView<>();
+    private final ListView<LoadedEntity> petList = new ListView<>();
     // 状态栏标签，显示宠物数量或加载错误
     private final Label status = new Label();
     // 本次显示期间已加载的宠物，窗口隐藏时统一释放
-    private final List<LoadedPet> loaded = new ArrayList<>();
+    private final List<LoadedEntity> loaded = new ArrayList<>();
     // 上次扫描目录时的加载错误
     private List<String> loadErrors = List.of();
 
@@ -62,7 +64,7 @@ final class PetsStage {
      * 创建实例
      * 初始化窗口标题、尺寸与图标，并在窗口隐藏时释放已加载的宠物
      */
-    PetsStage(Window owner, PetDirectory directory, AppSettings settings, Path settingsFile) {
+    PetsStage(Window owner, EntityDirectory directory, AppSettings settings, Path settingsFile) {
         this.directory = directory;
         this.settings = settings;
         this.settingsFile = settingsFile;
@@ -71,7 +73,7 @@ final class PetsStage {
         stage.setTitle(Lang.t("宠物", "Pets"));
         stage.setResizable(true);
         stage.setMinWidth(Ui.WINDOW_MIN_WIDTH);
-        stage.setMinHeight(460);
+        stage.setMinHeight(320);
         Assets.applyIcon(stage);
         Scene scene = new Scene(buildContent(), Ui.PANEL_WIDTH, Ui.PANEL_HEIGHT);
         Ui.apply(scene);
@@ -92,8 +94,8 @@ final class PetsStage {
      * 搭建宠物管理页
      * 包含标题栏与添加按钮、宠物列表、状态栏和工具栏
      */
-    private StackPane buildContent() {
-        HBox header = Ui.header("menuGrid", Lang.t("宠物", "Pets"));
+    private ScrollPane buildContent() {
+        HBox header = Ui.headerPlain("menuGrid", Lang.t("宠物", "Pets"));
         Button add = Ui.primary(Lang.t("添加", "Add"), "plus");
         add.setOnAction(event -> addPet());
         header.getChildren().addAll(Ui.spacer(), add);
@@ -101,14 +103,13 @@ final class PetsStage {
         petList.getStyleClass().add("pet-list");
         petList.setPrefHeight(320);
         petList.setMinHeight(220);
-        petList.setFixedCellSize(86);
         petList.setCellFactory(view -> new ListCell<>() {
             /**
              * 刷新列表项
              * 覆盖父类方法，按宠物信息重建图标、名称、来源、作者与启用开关
              */
             @Override
-            protected void updateItem(LoadedPet item, boolean empty) {
+            protected void updateItem(LoadedEntity item, boolean empty) {
                 super.updateItem(item, empty);
                 if (empty || item == null) {
                     setText(null);
@@ -117,7 +118,9 @@ final class PetsStage {
                 }
 
                 StackPane iconWrap = new StackPane();
-                iconWrap.getStyleClass().add("pet-icon-wrap");
+                iconWrap.setMinSize(64, 64);
+                iconWrap.setPrefSize(64, 64);
+                iconWrap.setMaxSize(64, 64);
                 Image icon = iconOf(item);
                 if (icon != null) {
                     // 图标按 64 像素平滑缩放后放入图标容器
@@ -125,11 +128,15 @@ final class PetsStage {
                 } else {
                     Label placeholder = new Label(item.name().isBlank() ? "?" : item.name().substring(0, 1));
                     placeholder.getStyleClass().add("pet-name");
+                    placeholder.setWrapText(true);
+                    placeholder.setMaxWidth(Double.MAX_VALUE);
                     iconWrap.getChildren().add(placeholder);
                 }
 
                 Label name = new Label(item.name());
                 name.getStyleClass().add("pet-name");
+                name.setWrapText(true);
+                name.setMaxWidth(Double.MAX_VALUE);
                 String author = item.descriptor().author().isBlank()
                     ? Lang.t("未知作者", "Unknown author")
                     : item.descriptor().author();
@@ -142,20 +149,27 @@ final class PetsStage {
                         + Lang.t(" 作者：", "  Author: ") + author
                 );
                 meta.getStyleClass().add("pet-meta");
+                meta.setWrapText(true);
+                meta.setMaxWidth(Double.MAX_VALUE);
                 Label description = new Label(item.descriptor().description());
                 description.getStyleClass().add("pet-description");
+                description.setWrapText(true);
+                description.setMaxWidth(Double.MAX_VALUE);
 
                 VBox text = new VBox(2, name, meta, description);
+                text.setMinWidth(0);
                 CheckBox enabled = new CheckBox(Lang.t("启用", "Enabled"));
                 enabled.getStyleClass().add("pet-toggle");
                 enabled.setFocusTraversable(false);
                 enabled.setMinWidth(64);
-                enabled.setSelected(settings.isPetEnabled(item.id()));
-                enabled.setOnAction(event -> togglePet(item.id(), enabled));
+                boolean defaultEnabled = item.petDescriptor().defaultEnabled();
+                enabled.setSelected(settings.isPetEnabled(item.id(), defaultEnabled));
+                enabled.setOnAction(event -> togglePet(item.id(), enabled, defaultEnabled));
 
                 HBox row = new HBox(12, iconWrap, text, enabled);
                 row.setAlignment(Pos.CENTER_LEFT);
                 row.getStyleClass().add("pet-row");
+                row.setMaxWidth(Double.MAX_VALUE);
                 HBox.setHgrow(text, Priority.ALWAYS);
                 setText(null);
                 setGraphic(row);
@@ -165,11 +179,12 @@ final class PetsStage {
 
         status.getStyleClass().add("status");
         status.setWrapText(true);
+        status.setMaxWidth(Double.MAX_VALUE);
 
         Button delete = Ui.danger(Lang.t("删除选中", "Delete selected"), "trashcan");
         delete.disableProperty().bind(Bindings.createBooleanBinding(
             () -> {
-                LoadedPet selected = petList.getSelectionModel().getSelectedItem();
+                LoadedEntity selected = petList.getSelectionModel().getSelectedItem();
                 return selected == null || selected.isBuiltin();
             },
             petList.getSelectionModel().selectedItemProperty()
@@ -183,7 +198,7 @@ final class PetsStage {
         close.setDefaultButton(true);
         close.setOnAction(event -> stage.close());
 
-        HBox toolbar = new HBox(8, delete, open, refresh, Ui.spacer(), close);
+        HBox toolbar = new HBox(8, open, delete, refresh, Ui.spacer(), close);
         toolbar.setAlignment(Pos.CENTER_LEFT);
 
         VBox content = new VBox(14, header, petList, status, toolbar);
@@ -191,7 +206,7 @@ final class PetsStage {
         content.setMaxHeight(Double.MAX_VALUE);
         VBox.setVgrow(petList, Priority.ALWAYS);
 
-        return Ui.page(content);
+        return Ui.scrollPage(content);
     }
 
     /**
@@ -201,11 +216,15 @@ final class PetsStage {
     private static VBox createEmptyState() {
         Label title = new Label(Lang.t("还没有宠物", "No pets yet"));
         title.getStyleClass().add("empty-title");
+        title.setWrapText(true);
+        title.setMaxWidth(Double.MAX_VALUE);
         Label hint = new Label(Lang.t(
             "点击右上角“添加宠物”，导入一个宠物 jar",
             "Use Add in the top-right corner to import a pet jar"
         ));
         hint.getStyleClass().add("empty-hint");
+        hint.setWrapText(true);
+        hint.setMaxWidth(Double.MAX_VALUE);
         VBox empty = new VBox(6, title, hint);
         empty.setAlignment(Pos.CENTER);
         empty.setPadding(new Insets(30));
@@ -216,7 +235,7 @@ final class PetsStage {
      * 解码宠物图标
      * 把图标字节读成图像，没有图标或解码失败时返回 null
      */
-    private static Image iconOf(LoadedPet pet) {
+    private static Image iconOf(LoadedEntity pet) {
         byte[] bytes = pet.icon();
         if (bytes.length == 0) {
             return null;
@@ -227,14 +246,23 @@ final class PetsStage {
 
     /**
      * 刷新宠物列表
-     * 释放旧宠物后重新扫描目录，用扫描结果重建列表并更新状态栏
+     * 释放旧宠物后重新扫描目录，只保留宠物加入列表，本次顺带加载的物品立即释放
      */
     private void refresh() {
         cleanup();
-        PetDirectory.LoadReport report = directory.loadAll();
-        loaded.addAll(report.pets());
+        EntityDirectory.LoadReport report = directory.loadAll();
+        List<LoadedEntity> pets = new ArrayList<>();
+        for (LoadedEntity entity : report.entities()) {
+            if (entity.isPet()) {
+                pets.add(entity);
+            } else {
+                // 宠物列表不需要物品，及时释放物品的类加载器
+                entity.close();
+            }
+        }
+        loaded.addAll(pets);
         loadErrors = report.errors();
-        petList.getItems().setAll(report.pets());
+        petList.getItems().setAll(pets);
         updateStatus();
     }
 
@@ -242,13 +270,13 @@ final class PetsStage {
      * 切换宠物启用
      * 修改指定宠物的启用状态并立即保存，保存失败时把勾选与设置一并回滚
      */
-    private void togglePet(String petId, CheckBox enabled) {
+    private void togglePet(String petId, CheckBox enabled, boolean defaultEnabled) {
         boolean target = enabled.isSelected();
-        settings.setPetEnabled(petId, target);
+        settings.setPetEnabled(petId, target, defaultEnabled);
         try {
             settings.save(settingsFile);
         } catch (IOException e) {
-            settings.setPetEnabled(petId, !target);
+            settings.setPetEnabled(petId, !target, defaultEnabled);
             enabled.setSelected(!target);
             showError(Lang.t("保存失败", "Save failed"), e.getMessage());
         }
@@ -266,7 +294,9 @@ final class PetsStage {
             status.setText(Lang.t("部分宠物加载失败：\n", "Some pets failed to load:\n") + String.join("\n", loadErrors));
             return;
         }
-        long enabledCount = loaded.stream().filter(pet -> settings.isPetEnabled(pet.id())).count();
+        long enabledCount = loaded.stream()
+            .filter(pet -> settings.isPetEnabled(pet.id(), pet.petDescriptor().defaultEnabled()))
+            .count();
         if (Lang.isEnglish()) {
             status.setText(loaded.size() + " pets, " + enabledCount + " enabled");
         } else {
@@ -295,7 +325,7 @@ final class PetsStage {
             return;
         }
         try {
-            LoadedPet imported = directory.importJar(selected.toPath());
+            LoadedEntity imported = directory.importJar(selected.toPath(), EntityKind.PET);
             imported.close();
             refresh();
         } catch (IOException e) {
@@ -308,7 +338,7 @@ final class PetsStage {
      * 确认后删除选中的非内置宠物及其 jar 文件，随后刷新列表
      */
     private void deletePet() {
-        LoadedPet selected = petList.getSelectionModel().getSelectedItem();
+        LoadedEntity selected = petList.getSelectionModel().getSelectedItem();
         if (selected == null) {
             showError(Lang.t("删除失败", "Delete failed"), Lang.t("请先选中一只宠物", "Select a pet first"));
             return;
@@ -364,7 +394,7 @@ final class PetsStage {
      * 逐个关闭本次加载的宠物，释放它们的 jar 与类加载器
      */
     private void cleanup() {
-        for (LoadedPet pet : loaded) {
+        for (LoadedEntity pet : loaded) {
             pet.close();
         }
         loaded.clear();

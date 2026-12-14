@@ -1,6 +1,6 @@
 package com.pinkcandy.screenwolf.loader;
 
-import com.pinkcandy.screenwolf.api.pet.Pet;
+import com.pinkcandy.screenwolf.api.entity.Entity;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -20,28 +20,31 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * 宠物 jar 来源
+ * 实体 jar 来源
  *
  * 资源以 jar 条目形式提供，条目名即资源路径。
  *
  * <p>构造时以 verify=false 打开 jar，跳过签名校验以加快加载；jar 句柄保持打开，
  * 由 close 释放。</p>
  */
-final class JarPetSource implements PetSource {
+final class JarEntitySource implements EntitySource {
+    // 清单条目的查找顺序，宠物与物品分别使用对应的清单名
+    private static final String[] MANIFEST_ENTRIES = {"pet.properties", "item.properties", "entity.properties"};
+
     // 规范化后的 jar 绝对路径
     private final Path jarFile;
     // jar 文件名，用于展示与推导默认 id
     private final String fileName;
     // 已打开的 jar 句柄，读取条目时复用
     private final JarFile jar;
-    // jar 的 URL，创建宠物类加载器时使用
+    // jar 的 URL，创建实体类加载器时使用
     private final URL jarUrl;
 
     /**
      * 创建实例
      * 打开 jar 并记录路径、文件名与 URL
      */
-    JarPetSource(Path path) throws IOException {
+    JarEntitySource(Path path) throws IOException {
         this.jarFile = path.toAbsolutePath().normalize();
         this.fileName = jarFile.getFileName().toString();
         this.jar = new JarFile(jarFile.toFile(), false);
@@ -59,7 +62,7 @@ final class JarPetSource implements PetSource {
 
     /**
      * 获取默认 id
-     * 用去掉扩展名的 jar 文件名，如 demo_wolf.jar 得到 demo_wolf
+     * 用去掉扩展名的 jar 文件名，如 pet_demo.jar 得到 pet_demo
      */
     @Override
     public String defaultId() {
@@ -68,23 +71,25 @@ final class JarPetSource implements PetSource {
     }
 
     /**
-     * 读取配置
-     * 读取 jar 根目录下的 pet.properties，不存在时返回 null
+     * 读取清单
+     * 按 pet.properties、item.properties、entity.properties 的顺序读取第一个存在的清单
      */
     @Override
-    public Properties properties() throws IOException {
-        byte[] data = read("pet.properties");
-        if (data == null) {
-            return null;
+    public Manifest manifest() throws IOException {
+        for (String entry : MANIFEST_ENTRIES) {
+            byte[] data = read(entry);
+            if (data != null) {
+                Properties properties = new Properties();
+                try (InputStreamReader reader = new InputStreamReader(
+                    new ByteArrayInputStream(data),
+                    StandardCharsets.UTF_8
+                )) {
+                    properties.load(reader);
+                }
+                return new Manifest(entry, properties);
+            }
         }
-        Properties properties = new Properties();
-        try (InputStreamReader reader = new InputStreamReader(
-            new ByteArrayInputStream(data),
-            StandardCharsets.UTF_8
-        )) {
-            properties.load(reader);
-        }
-        return properties;
+        return null;
     }
 
     /**
@@ -139,8 +144,8 @@ final class JarPetSource implements PetSource {
      * 以 jar 的 URL 创建 child-first 类加载器
      */
     @Override
-    public PetClassLoader newClassLoader() {
-        return new PetClassLoader(new URL[]{jarUrl}, Pet.class.getClassLoader());
+    public EntityClassLoader newClassLoader() {
+        return new EntityClassLoader(new URL[]{jarUrl}, Entity.class.getClassLoader());
     }
 
     /**
@@ -153,8 +158,8 @@ final class JarPetSource implements PetSource {
     }
 
     /**
-     * 判断内置宠物
-     * jar 来源不是内置宠物，固定返回 false
+     * 判断内置实体
+     * jar 来源不是内置实体，固定返回 false
      */
     @Override
     public boolean builtin() {

@@ -2,9 +2,10 @@ package com.pinkcandy.screenwolf.runtime;
 
 import com.pinkcandy.screenwolf.api.animation.AnimationClip;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
+import com.pinkcandy.screenwolf.api.view.ItemView;
 import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
-import com.pinkcandy.screenwolf.loader.LoadedPet;
+import com.pinkcandy.screenwolf.loader.LoadedEntity;
 
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
@@ -26,32 +27,32 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 宠物窗口
+ * 实体窗口
  *
- * <p>一只宠物的透明无边框窗口与帧动画渲染，只负责显示和输入转发；行为逻辑在
- * {@code screenwolf-api} 与宠物自己的代码里。</p>
+ * <p>一个桌面实体（宠物或物品）的透明无边框窗口与帧动画渲染，只负责显示和输入转发；
+ * 行为逻辑在 {@code screenwolf-api} 与实体自己的代码里。</p>
  *
- * <p>舞台使用 {@link StageStyle#TRANSPARENT}，场景整体透明，鼠标事件由根容器统一
- * 接收后翻译成 {@link PetEvent}。像素画一律最近邻采样；置顶状态在窗口显示后必须再
- * 写一次，否则部分平台会丢掉。</p>
+ * <p>舞台使用 {@link StageStyle#TRANSPARENT}，场景整体透明，鼠标事件由根容器统一接收后
+ * 翻译成 {@link PetEvent}。像素画一律最近邻采样；置顶状态在窗口显示后必须再写一次。
+ * 非交互物品会把根容器设为鼠标穿透，只作装饰。窗口获得焦点时通过回调通知运行时重新整理层叠顺序。</p>
  */
-public final class PetWindow implements PetView, AutoCloseable {
+public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     // 是否打印输入与移动调试日志，由 -Dscreenwolf.debug.input 开关
     private static final boolean DEBUG_INPUT = Boolean.getBoolean("screenwolf.debug.input");
 
-    // 已加载的宠物，提供描述、帧数据与 id
-    private final LoadedPet pet;
+    // 已加载的实体，提供描述、帧数据与 id
+    private final LoadedEntity entity;
     // 全局输入统计，窗口内按键与点击作兜底计入；允许为 null
     private final GlobalInput globalInput;
-    // 透明无边框舞台，一只宠物一个
+    // 透明无边框舞台，一个实体一个
     private final Stage stage;
     // 绘制当前帧的画布，尺寸等于帧尺寸乘缩放
     private final Canvas canvas;
     // 画布绘图上下文，重绘时先清屏再画
     private final GraphicsContext graphics;
-    // 动画名到已解码帧序列的映射，保持宠物声明顺序
+    // 动画名到已解码帧序列的映射，保持声明顺序
     private final Map<String, List<Image>> animations = new LinkedHashMap<>();
-    // 动画名到播放参数的映射，来自宠物描述
+    // 动画名到播放参数的映射，来自实体描述
     private final Map<String, AnimationClip> clips;
     // 单帧原始宽度，未乘缩放
     private final double frameWidth;
@@ -60,8 +61,14 @@ public final class PetWindow implements PetView, AutoCloseable {
     // 透明根容器，统一接收鼠标输入
     private final StackPane root;
 
-    // 绑定后的宠物会话，事件都转发给它；绑定前为 null
-    private PetSession session;
+    // 绑定后的实体会话，事件都转发给它；绑定前为 null
+    private EntitySession session;
+    // 窗口标题，同时作为在 Windows 上查找并接管原生窗口的唯一标识
+    private final String windowTitle;
+    // Windows 原生窗口句柄，未接管或非 Windows 平台为 0
+    private long nativeHandle;
+    // 窗口被系统激活或被按下时请求重新整理层叠顺序的回调，可为 null
+    private Runnable restackCallback;
     // 当前动画名，null 表示还没播放任何动画
     private String currentAnimation;
     // 当前帧下标
@@ -74,7 +81,7 @@ public final class PetWindow implements PetView, AutoCloseable {
     private double scale;
     // 是否置顶，show 与设置变更时写入舞台
     private boolean alwaysOnTop;
-    // 指针是否停在宠物窗口内
+    // 指针是否停在实体窗口内
     private boolean pointerInside;
     // 是否已关闭，关闭后不再转发事件
     private boolean closed;
@@ -85,19 +92,20 @@ public final class PetWindow implements PetView, AutoCloseable {
     private double lastDragScreenY;
 
     /**
-     * 创建宠物窗口
+     * 创建实体窗口
      * 解码全部帧，装配透明舞台与画布，装上输入监听并播放默认动画。
      * 描述里的默认动画缺失时改用第一个可用动画；尺寸取该动画首帧，所有帧共用同一网格。
+     * 非交互物品会关闭根容器的鼠标事件响应，只保留动画显示。
      */
-    PetWindow(LoadedPet pet, Window owner, double scale, boolean alwaysOnTop, GlobalInput globalInput) {
-        this.pet = pet;
+    EntityWindow(LoadedEntity entity, Window owner, double scale, boolean alwaysOnTop, GlobalInput globalInput) {
+        this.entity = entity;
         this.globalInput = globalInput;
-        this.clips = pet.descriptor().animations();
+        this.clips = entity.descriptor().animations();
         this.scale = Math.max(0.25, scale);
         this.alwaysOnTop = alwaysOnTop;
         decodeFrames();
 
-        String defaultAnimation = pet.descriptor().defaultAnimation();
+        String defaultAnimation = entity.descriptor().defaultAnimation();
         List<Image> defaults = animations.get(defaultAnimation);
         if (defaults == null || defaults.isEmpty()) {
             defaultAnimation = animations.keySet().iterator().next();
@@ -108,22 +116,28 @@ public final class PetWindow implements PetView, AutoCloseable {
 
         this.canvas = new Canvas();
         this.graphics = canvas.getGraphicsContext2D();
-        // 宠物动画是像素画，必须最近邻采样，缩放后不能出现平滑模糊
+        // 实体动画是像素画，必须最近邻采样，缩放后不能出现平滑模糊
         this.graphics.setImageSmoothing(false);
 
         this.root = new StackPane(canvas);
         this.root.setStyle("-fx-background-color: transparent;");
 
+        this.windowTitle = entity.name() + " (" + entity.id() + ")";
         this.stage = new Stage(StageStyle.TRANSPARENT);
         if (owner != null) {
             this.stage.initOwner(owner);
         }
-        this.stage.setTitle(pet.name());
+        this.stage.setTitle(windowTitle);
         this.stage.setResizable(false);
         this.stage.setScene(new Scene(root, Color.TRANSPARENT));
         this.stage.getScene().addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
             if (globalInput != null) {
                 globalInput.recordAppKeyPress();
+            }
+        });
+        this.stage.focusedProperty().addListener((observable, wasFocused, focused) -> {
+            if (focused && !closed) {
+                requestRestack();
             }
         });
 
@@ -134,11 +148,11 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 解码动画帧
-     * 把宠物给出的帧字节解码成图像，跳过损坏或尺寸为空的帧。
+     * 把实体给出的帧字节解码成图像，跳过损坏或尺寸为空的帧。
      * 一帧都没有时抛出异常，由运行时按启动失败处理。
      */
     private void decodeFrames() {
-        for (Map.Entry<String, List<byte[]>> entry : pet.frames().entrySet()) {
+        for (Map.Entry<String, List<byte[]>> entry : entity.frames().entrySet()) {
             List<Image> images = new ArrayList<>();
             for (byte[] bytes : entry.getValue()) {
                 Image image = new Image(new ByteArrayInputStream(bytes));
@@ -151,13 +165,13 @@ public final class PetWindow implements PetView, AutoCloseable {
             }
         }
         if (animations.isEmpty()) {
-            throw new IllegalStateException("宠物没有可解码的帧: " + pet.id());
+            throw new IllegalStateException("实体没有可解码的帧: " + entity.id());
         }
     }
 
     /**
      * 安装输入监听
-     * 给根容器装上鼠标事件处理器，把 JavaFX 事件翻译成宠物事件。
+     * 给根容器装上鼠标事件处理器，把 JavaFX 事件翻译成实体事件。
      * 进入与按下时记录指针在窗口内；按下时把屏幕坐标存成拖拽基准，并计入应用内点击次数。
      */
     private void installInput() {
@@ -197,7 +211,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 转换鼠标按键
-     * 把 JavaFX 鼠标键映射成宠物事件里的按键枚举，未识别的键统一算作 OTHER
+     * 把 JavaFX 鼠标键映射成实体事件里的按键枚举，未识别的键统一算作 OTHER
      */
     private static PetEvent.Button button(MouseButton button) {
         if (button == null) {
@@ -212,35 +226,82 @@ public final class PetWindow implements PetView, AutoCloseable {
     }
 
     /**
-     * 绑定宠物会话
-     * 记下会话引用，此后窗口事件才会转发给宠物
+     * 绑定实体会话
+     * 记下会话引用，此后窗口事件才会转交给实体
      */
-    void setSession(PetSession session) {
+    void setSession(EntitySession session) {
         this.session = session;
     }
 
     /**
-     * 派发宠物事件
+     * 设置层叠整理回调
+     * 窗口获得焦点或被按下时调用，运行时借此把被系统抬起的窗口按固定层序放回原位
+     */
+    void setRestackCallback(Runnable callback) {
+        this.restackCallback = callback;
+    }
+
+    /**
+     * 取原生窗口句柄
+     * 返回 Windows 原生窗口句柄，未接管时为 0
+     */
+    long nativeHandle() {
+        return nativeHandle;
+    }
+
+    /**
+     * 请求整理层叠顺序
+     * 回调存在且窗口未关闭时触发
+     */
+    private void requestRestack() {
+        Runnable callback = restackCallback;
+        if (callback != null && !closed) {
+            callback.run();
+        }
+    }
+
+    /**
+     * 派发实体事件
      * 把事件转发给会话，未绑定会话或已关闭时静默丢弃。
+     * 主键按下时系统可能把窗口抬到上层，事件处理完后立即请求恢复层叠顺序。
      * 打开调试开关时先把事件打印到标准输出。
      */
     private void fire(PetEvent event) {
         if (DEBUG_INPUT) {
-            System.out.println("[pet-input] " + pet.id() + " " + event);
+            System.out.println("[entity-input] " + entity.id() + " " + event);
         }
         if (session != null && !closed) {
             session.dispatch(event);
+        }
+        if (event instanceof PetEvent.Pressed) {
+            requestRestack();
         }
     }
 
     /**
      * 显示窗口
-     * 显示舞台，并在显示后重新写入置顶状态。
-     * 必须在 JavaFX 线程调用；Windows 上创建窗口时置顶标志可能被重置。
+     * 显示舞台并重新写入置顶状态；在 Windows 上把原生窗口接管为不激活窗口，
+     * 恢复显示前的前台窗口，避免抢走用户的键盘焦点
      */
     void show() {
+        long previousForeground = Win32Window.captureForeground();
         stage.show();
         stage.setAlwaysOnTop(alwaysOnTop);
+        nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
+    }
+
+    /**
+     * 置前
+     * 把窗口提升到实体窗口的最上层，供运行时按背景物品、宠物、覆盖物品的顺序整理层叠。
+     * Windows 上使用不激活的 SetWindowPos，不会抢焦点也不会引起窗口闪烁
+     */
+    void raise() {
+        if (closed || !stage.isShowing()) {
+            return;
+        }
+        if (!Win32Window.moveToTop(nativeHandle)) {
+            stage.toFront();
+        }
     }
 
     /**
@@ -410,7 +471,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 移动窗口
-     * 把窗口移动到指定屏幕坐标，并夹紧在所有屏幕拼成的桌面范围内，避免宠物跑到屏幕外
+     * 把窗口移动到指定屏幕坐标，并夹紧在所有屏幕拼成的桌面范围内，避免实体跑到屏幕外
      */
     @Override
     public void moveTo(double screenX, double screenY) {
@@ -425,7 +486,7 @@ public final class PetWindow implements PetView, AutoCloseable {
         stage.setX(x);
         stage.setY(y);
         if (DEBUG_INPUT) {
-            System.out.println("[pet-window] " + pet.id() + " -> " + x + "," + y);
+            System.out.println("[entity-window] " + entity.id() + " -> " + x + "," + y);
         }
     }
 
@@ -486,7 +547,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 取屏幕工作区
-     * 返回窗口所在屏幕的工作区，供宠物限制自身活动范围
+     * 返回窗口所在屏幕的工作区，供实体限制自身活动范围
      */
     @Override
     public ScreenArea workArea() {
@@ -501,7 +562,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 判断指针是否在内
-     * 指针是否停在宠物窗口内，供输入快照判断
+     * 指针是否停在实体窗口内，供输入快照判断
      */
     boolean isPointerInside() {
         return pointerInside;
@@ -517,7 +578,7 @@ public final class PetWindow implements PetView, AutoCloseable {
 
     /**
      * 关闭窗口
-     * 关闭舞台，重复调用无副作用
+     * 释放原生窗口句柄、解除事件监听与帧缓存后关闭舞台，重复调用无副作用
      */
     @Override
     public void close() {
@@ -525,12 +586,26 @@ public final class PetWindow implements PetView, AutoCloseable {
             return;
         }
         closed = true;
+        Win32Window.release(nativeHandle);
+        nativeHandle = 0L;
+        session = null;
+        restackCallback = null;
+        root.setOnMouseEntered(null);
+        root.setOnMouseExited(null);
+        root.setOnMouseMoved(null);
+        root.setOnMousePressed(null);
+        root.setOnMouseDragged(null);
+        root.setOnMouseReleased(null);
+        root.setOnMouseClicked(null);
+        root.setOnScroll(null);
+        animations.clear();
+        graphics.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
         stage.close();
     }
 
     /**
      * 计算桌面范围
-     * 求所有屏幕可视区域的并集，作为宠物可移动的整个桌面范围，读不到屏幕时退回主屏
+     * 求所有屏幕可视区域的并集，作为实体可移动的整个桌面范围，读不到屏幕时退回主屏
      */
     private static Rectangle2D desktopBounds() {
         double minX = Double.MAX_VALUE;

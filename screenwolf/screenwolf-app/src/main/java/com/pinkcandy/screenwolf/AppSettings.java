@@ -42,12 +42,24 @@ public final class AppSettings {
     private boolean closeManagerOnStart;
     // 是否显示调试入口与调试输出窗口
     private boolean debugEnabled;
+    // 是否强制使用设置中的缩放与动画速度，忽略各实体配置的数值
+    private boolean forceAdjust;
+    // 是否隐藏管理窗口品牌区的副标题
+    private boolean hideSubtitle;
+    // 管理窗口品牌区的副标题，为空时使用默认标语
+    private String subtitle = "";
+    // 用户自定义的 CSS 文本，用于改变窗口外观
+    private String customCss = "";
     // 当前界面语言代码
     private String language = Lang.ZH_HANS;
-    // 用户是否显式设置过缩放倍数，未设置时可随屏幕自动适配
-    private boolean pixelScaleExplicit;
-    // 被禁用的宠物 id 集合，保持插入顺序以便稳定写回文件
+    // 被用户手动禁用的宠物 id 集合，保持插入顺序以便稳定写回文件
     private final Set<String> disabledPets = new LinkedHashSet<>();
+    // 被用户手动启用的宠物 id 集合，用于覆盖实体配置中的默认不启用
+    private final Set<String> enabledPets = new LinkedHashSet<>();
+    // 被用户手动取消放置的物品 id 集合，保持插入顺序
+    private final Set<String> disabledItems = new LinkedHashSet<>();
+    // 被用户手动放置的物品 id 集合，用于覆盖实体配置中的默认不放置
+    private final Set<String> enabledItems = new LinkedHashSet<>();
 
     /**
      * 读取设置
@@ -65,17 +77,7 @@ public final class AppSettings {
             return settings;
         }
 
-        int scale = parseInt(properties.getProperty("pixelScale"), -1);
-        if (scale < 0) {
-            // 旧版本只写入 scale 键，此处保持兼容读取
-            String legacy = properties.getProperty("scale");
-            if (legacy != null) {
-                settings.pixelScaleExplicit = true;
-            }
-            scale = (int) Math.round(parseDouble(legacy, DEFAULT_PIXEL_SCALE));
-        } else {
-            settings.pixelScaleExplicit = true;
-        }
+        int scale = parseInt(properties.getProperty("pixelScale"), DEFAULT_PIXEL_SCALE);
         settings.pixelScale = clamp(scale, MIN_PIXEL_SCALE, MAX_PIXEL_SCALE);
         settings.animationSpeed = clamp(
             parseDouble(properties.getProperty("animationSpeed"), DEFAULT_SPEED),
@@ -87,15 +89,29 @@ public final class AppSettings {
             properties.getProperty("closeManagerOnStart", "false")
         );
         settings.debugEnabled = Boolean.parseBoolean(properties.getProperty("debugEnabled", "false"));
+        settings.forceAdjust = Boolean.parseBoolean(properties.getProperty("forceAdjust", "false"));
+        settings.hideSubtitle = Boolean.parseBoolean(properties.getProperty("hideSubtitle", "false"));
+        settings.subtitle = properties.getProperty("subtitle", "");
+        settings.customCss = properties.getProperty("customCss", "");
         settings.language = Lang.normalize(properties.getProperty("language", Lang.ZH_HANS));
-        String disabled = properties.getProperty("disabledPets", "");
-        for (String id : disabled.split(",")) {
+        readIds(properties.getProperty("disabledPets", ""), settings.disabledPets);
+        readIds(properties.getProperty("enabledPets", ""), settings.enabledPets);
+        readIds(properties.getProperty("disabledItems", ""), settings.disabledItems);
+        readIds(properties.getProperty("enabledItems", ""), settings.enabledItems);
+        return settings;
+    }
+
+    /**
+     * 读取 id 列表
+     * 把逗号分隔的配置值拆分、去掉空白后加入指定集合
+     */
+    private static void readIds(String value, Set<String> target) {
+        for (String id : value.split(",")) {
             String trimmed = id.strip();
             if (!trimmed.isEmpty()) {
-                settings.disabledPets.add(trimmed);
+                target.add(trimmed);
             }
         }
-        return settings;
     }
 
     /**
@@ -113,8 +129,15 @@ public final class AppSettings {
         properties.setProperty("alwaysOnTop", Boolean.toString(alwaysOnTop));
         properties.setProperty("closeManagerOnStart", Boolean.toString(closeManagerOnStart));
         properties.setProperty("debugEnabled", Boolean.toString(debugEnabled));
+        properties.setProperty("forceAdjust", Boolean.toString(forceAdjust));
+        properties.setProperty("hideSubtitle", Boolean.toString(hideSubtitle));
+        properties.setProperty("subtitle", subtitle == null ? "" : subtitle);
+        properties.setProperty("customCss", customCss == null ? "" : customCss);
         properties.setProperty("language", language);
         properties.setProperty("disabledPets", String.join(",", disabledPets));
+        properties.setProperty("enabledPets", String.join(",", enabledPets));
+        properties.setProperty("disabledItems", String.join(",", disabledItems));
+        properties.setProperty("enabledItems", String.join(",", enabledItems));
         try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             properties.store(writer, "ScreenWolf settings");
         }
@@ -130,19 +153,10 @@ public final class AppSettings {
 
     /**
      * 设置缩放倍数
-     * 越界值被钳制并标记为显式设置
+     * 越界值被钳制到合法区间
      */
     public void setPixelScale(int value) {
         pixelScale = clamp(value, MIN_PIXEL_SCALE, MAX_PIXEL_SCALE);
-        pixelScaleExplicit = true;
-    }
-
-    /**
-     * 判断缩放是否显式设置
-     * 返回用户是否显式设置过缩放倍数
-     */
-    public boolean hasExplicitPixelScale() {
-        return pixelScaleExplicit;
     }
 
     /**
@@ -210,6 +224,70 @@ public final class AppSettings {
     }
 
     /**
+     * 读取强制调整开关
+     * 返回是否强制使用设置中的缩放与动画速度
+     */
+    public boolean forceAdjust() {
+        return forceAdjust;
+    }
+
+    /**
+     * 设置强制调整开关
+     * 开启后忽略各实体配置的缩放与播放速度，统一使用设置中的数值
+     */
+    public void setForceAdjust(boolean value) {
+        forceAdjust = value;
+    }
+
+    /**
+     * 判断是否隐藏副标题
+     * 是否隐藏管理窗口品牌区的副标题
+     */
+    public boolean hideSubtitle() {
+        return hideSubtitle;
+    }
+
+    /**
+     * 设置是否隐藏副标题
+     * 开启后管理窗口品牌区不显示副标题
+     */
+    public void setHideSubtitle(boolean value) {
+        hideSubtitle = value;
+    }
+
+    /**
+     * 读取副标题
+     * 返回管理窗口品牌区显示的副标题文本，空字符串表示使用默认标语
+     */
+    public String subtitle() {
+        return subtitle == null ? "" : subtitle;
+    }
+
+    /**
+     * 设置副标题
+     * 传入 null 时按空字符串处理
+     */
+    public void setSubtitle(String value) {
+        subtitle = value == null ? "" : value;
+    }
+
+    /**
+     * 读取自定义样式
+     * 返回用户填写的自定义 CSS 文本
+     */
+    public String customCss() {
+        return customCss == null ? "" : customCss;
+    }
+
+    /**
+     * 设置自定义样式
+     * 传入 null 时按空字符串处理
+     */
+    public void setCustomCss(String value) {
+        customCss = value == null ? "" : value;
+    }
+
+    /**
      * 读取界面语言
      * 返回当前界面语言代码
      */
@@ -227,30 +305,44 @@ public final class AppSettings {
 
     /**
      * 判断宠物是否启用
-     * id 为空时视为启用
+     * 优先使用用户手动切换后的状态，没有手动切换时采用实体配置的默认启用状态
      */
-    public boolean isPetEnabled(String petId) {
-        return petId == null || petId.isBlank() || !disabledPets.contains(petId);
+    public boolean isPetEnabled(String petId, boolean defaultEnabled) {
+        if (petId == null || petId.isBlank()) {
+            return defaultEnabled;
+        }
+        if (enabledPets.contains(petId)) {
+            return true;
+        }
+        if (disabledPets.contains(petId)) {
+            return false;
+        }
+        return defaultEnabled;
     }
 
     /**
      * 设置宠物启用状态
-     * 启用或禁用指定宠物，空 id 直接忽略
+     * 与实体默认启用状态一致时清除手动覆盖，否则记录本次手动切换
      */
-    public void setPetEnabled(String petId, boolean enabled) {
+    public void setPetEnabled(String petId, boolean enabled, boolean defaultEnabled) {
         if (petId == null || petId.isBlank()) {
             return;
         }
-        if (enabled) {
+        if (enabled == defaultEnabled) {
             disabledPets.remove(petId);
+            enabledPets.remove(petId);
+        } else if (enabled) {
+            disabledPets.remove(petId);
+            enabledPets.add(petId);
         } else {
+            enabledPets.remove(petId);
             disabledPets.add(petId);
         }
     }
 
     /**
      * 读取禁用宠物列表
-     * 返回禁用宠物 id 的只读副本
+     * 返回手动禁用宠物 id 的只读副本
      */
     public Set<String> disabledPetIds() {
         return Set.copyOf(disabledPets);
@@ -268,6 +360,115 @@ public final class AppSettings {
         for (String id : petIds) {
             if (id != null && !id.isBlank()) {
                 disabledPets.add(id);
+            }
+        }
+    }
+
+    /**
+     * 读取启用宠物列表
+     * 返回手动启用宠物 id 的只读副本
+     */
+    public Set<String> enabledPetIds() {
+        return Set.copyOf(enabledPets);
+    }
+
+    /**
+     * 替换启用宠物列表
+     * 用给定集合整体替换启用列表，空值与 null 会被忽略
+     */
+    public void setEnabledPetIds(Collection<String> petIds) {
+        enabledPets.clear();
+        if (petIds == null) {
+            return;
+        }
+        for (String id : petIds) {
+            if (id != null && !id.isBlank()) {
+                enabledPets.add(id);
+            }
+        }
+    }
+
+    /**
+     * 判断物品是否放置
+     * 优先使用用户手动切换后的状态，没有手动切换时采用实体配置的默认启用状态
+     */
+    public boolean isItemEnabled(String itemId, boolean defaultEnabled) {
+        if (itemId == null || itemId.isBlank()) {
+            return defaultEnabled;
+        }
+        if (enabledItems.contains(itemId)) {
+            return true;
+        }
+        if (disabledItems.contains(itemId)) {
+            return false;
+        }
+        return defaultEnabled;
+    }
+
+    /**
+     * 设置物品放置状态
+     * 与实体默认启用状态一致时清除手动覆盖，否则记录本次手动切换
+     */
+    public void setItemEnabled(String itemId, boolean enabled, boolean defaultEnabled) {
+        if (itemId == null || itemId.isBlank()) {
+            return;
+        }
+        if (enabled == defaultEnabled) {
+            disabledItems.remove(itemId);
+            enabledItems.remove(itemId);
+        } else if (enabled) {
+            disabledItems.remove(itemId);
+            enabledItems.add(itemId);
+        } else {
+            enabledItems.remove(itemId);
+            disabledItems.add(itemId);
+        }
+    }
+
+    /**
+     * 读取未放置物品列表
+     * 返回手动取消放置物品 id 的只读副本
+     */
+    public Set<String> disabledItemIds() {
+        return Set.copyOf(disabledItems);
+    }
+
+    /**
+     * 替换未放置物品列表
+     * 用给定集合整体替换，空值与 null 会被忽略
+     */
+    public void setDisabledItemIds(Collection<String> itemIds) {
+        disabledItems.clear();
+        if (itemIds == null) {
+            return;
+        }
+        for (String id : itemIds) {
+            if (id != null && !id.isBlank()) {
+                disabledItems.add(id);
+            }
+        }
+    }
+
+    /**
+     * 读取已放置物品列表
+     * 返回手动放置物品 id 的只读副本
+     */
+    public Set<String> enabledItemIds() {
+        return Set.copyOf(enabledItems);
+    }
+
+    /**
+     * 替换已放置物品列表
+     * 用给定集合整体替换，空值与 null 会被忽略
+     */
+    public void setEnabledItemIds(Collection<String> itemIds) {
+        enabledItems.clear();
+        if (itemIds == null) {
+            return;
+        }
+        for (String id : itemIds) {
+            if (id != null && !id.isBlank()) {
+                enabledItems.add(id);
             }
         }
     }

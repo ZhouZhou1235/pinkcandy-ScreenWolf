@@ -1,24 +1,40 @@
 package com.pinkcandy.screenwolf;
 
+import com.pinkcandy.screenwolf.api.PetApi;
 import com.pinkcandy.screenwolf.api.config.PetConfig;
+import com.pinkcandy.screenwolf.data.DataDirectory;
+import com.pinkcandy.screenwolf.api.entity.EntityDescriptor;
+import com.pinkcandy.screenwolf.api.entity.EntityKind;
+import com.pinkcandy.screenwolf.api.entity.EntityLayer;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.input.InputSnapshot;
+import com.pinkcandy.screenwolf.api.item.Item;
+import com.pinkcandy.screenwolf.api.item.ItemContext;
+import com.pinkcandy.screenwolf.api.item.ItemDescriptor;
 import com.pinkcandy.screenwolf.api.pet.Pet;
 import com.pinkcandy.screenwolf.api.pet.PetContext;
 import com.pinkcandy.screenwolf.api.pet.PetDescriptor;
+import com.pinkcandy.screenwolf.api.signal.EntitySignal;
+import com.pinkcandy.screenwolf.api.signal.Signal;
+import com.pinkcandy.screenwolf.api.signal.SignalBus;
+import com.pinkcandy.screenwolf.api.signal.SignalListener;
+import com.pinkcandy.screenwolf.api.signal.Signals;
 import com.pinkcandy.screenwolf.api.storage.PetStorage;
+import com.pinkcandy.screenwolf.api.view.ItemView;
 import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
-import com.pinkcandy.screenwolf.api.PetApi;
-import com.pinkcandy.screenwolf.loader.LoadedPet;
-import com.pinkcandy.screenwolf.loader.PetDirectory;
-import com.pinkcandy.screenwolf.loader.PetJarLoader;
+import com.pinkcandy.screenwolf.loader.EntityDirectory;
+import com.pinkcandy.screenwolf.loader.EntityJarLoader;
+import com.pinkcandy.screenwolf.loader.LoadedEntity;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -39,51 +55,55 @@ public final class LoaderSmoke {
      * 加载宠物目录并依次验证宠物信息、鼠标交互、眩晕恢复与滚轮触摸等行为
      */
     public static void main(String[] args) throws Exception {
-        // 宠物目录默认取 data/pets，也可由第一个命令行参数指定
-        Path petsDirectory = Path.of(args.length > 0 ? args[0] : "data/pets");
-        // 扫描目录并加载全部宠物，得到加载报告
-        PetDirectory directory = new PetDirectory(petsDirectory);
-        PetDirectory.LoadReport report = directory.loadAll();
+        // 实体目录默认取 data/entities，也可由第一个命令行参数指定
+        Path entitiesDirectory = Path.of(args.length > 0 ? args[0] : "data/entities");
+        // 扫描目录并加载全部实体，得到加载报告
+        EntityDirectory directory = new EntityDirectory(entitiesDirectory);
+        EntityDirectory.LoadReport report = directory.loadAll();
 
         check(report.errors().isEmpty(), "加载错误应不存在: " + report.errors());
         check(report.pets().size() == 2, "应加载 2 只内置宠物，实际 " + report.pets().size());
+        check(report.items().size() == 1, "应加载 1 个内置物品，实际 " + report.items().size());
+        check(report.entities().size() == 3, "应加载 3 个内置实体，实际 " + report.entities().size());
 
         // 从加载结果中按 id 取出两只内置宠物
-        LoadedPet loaded = report.pets().stream()
-            .filter(pet -> "demo_wolf".equals(pet.id()))
+        LoadedEntity loaded = report.pets().stream()
+            .filter(pet -> "pet_demo".equals(pet.id()))
             .findFirst()
-            .orElseThrow(() -> new AssertionError("缺少内置宠物 demo_wolf"));
-        LoadedPet blue = report.pets().stream()
-            .filter(pet -> "skybluehound".equals(pet.id()))
+            .orElseThrow(() -> new AssertionError("缺少内置宠物 pet_demo"));
+        LoadedEntity blue = report.pets().stream()
+            .filter(pet -> "pet_skybluehound".equals(pet.id()))
             .findFirst()
-            .orElseThrow(() -> new AssertionError("缺少内置宠物 skybluehound"));
+            .orElseThrow(() -> new AssertionError("缺少内置宠物 pet_skybluehound"));
         // 示例宠物的描述信息，供后续断言使用
-        PetDescriptor descriptor = loaded.descriptor();
+        PetDescriptor descriptor = loaded.petDescriptor();
         check(loaded.isBuiltin(), "示例宠物应为内置宠物");
         check(blue.isBuiltin(), "蓝狗应为内置宠物");
         check("蓝狗".equals(blue.name()), "蓝狗名称不正确");
         check(blue.frames("default").size() == 9, "蓝狗 default 应有 9 帧");
         check(blue.frameWidth() == 64 && blue.frameHeight() == 64, "蓝狗帧尺寸应为 64x64");
         check(blue.icon().length > 0, "蓝狗应包含图标");
-        check(descriptor.id().equals("demo_wolf"), "id 应为 demo_wolf");
-        check(descriptor.apiVersion() == 2, "API 版本应为 2");
+        check(descriptor.id().equals("pet_demo"), "id 应为 pet_demo");
+        check(descriptor.apiVersion() == PetApi.VERSION, "API 版本应为 " + PetApi.VERSION);
+        check(descriptor.kind() == EntityKind.PET, "宠物描述类型应为 PET");
         for (String animation : new String[]{"default", "focus", "dizzy", "press", "touch", "rest", "move"}) {
             check(descriptor.animations().containsKey(animation), "应包含 " + animation + " 动画");
         }
         check(descriptor.mainClass().equals(PetApi.DEFAULT_PET_CLASS), "小灰狼应为纯数据宠物");
-        check(blue.descriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
+        check(blue.petDescriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
         check(loaded.frameWidth() == 64 && loaded.frameHeight() == 64, "帧尺寸应为 64x64");
         check(loaded.frames("default").size() == 9, "小灰狼 default 应有 9 帧");
         check(loaded.icon().length > 0, "应包含图标");
 
         // 反射创建宠物实例，并组装无界面运行所需的测试替身
-        Pet pet = loaded.newInstance();
+        Pet pet = (Pet) loaded.newInstance();
         // 视图记录动画与位置，输入、存储与配置均使用内存实现
         FakeView view = new FakeView(descriptor);
         FakeInput input = new FakeInput();
         FakeStorage storage = new FakeStorage();
         FakeConfig config = new FakeConfig(loaded.properties());
-        FakeContext context = new FakeContext(descriptor, view, input, storage, config);
+        FakeSignalBus petBus = new FakeSignalBus("pet_demo");
+        FakeContext context = new FakeContext(descriptor, view, input, storage, config, petBus);
 
         pet.onLoad(context);
         check("default".equals(view.currentAnimation()), "纯数据宠物加载后应播放 default，实际 " + view.currentAnimation());
@@ -130,26 +150,189 @@ public final class LoaderSmoke {
         // 单击只触发点击事件，不改变当前动画
         pet.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 2, 180, 80));
 
-        // 依次验证纯数据宠物与内置宠物的删除保护
+        // 取出内置物品并校验描述信息
+        LoadedEntity bone = report.items().stream()
+            .filter(item -> "item_toybone".equals(item.id()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("缺少内置物品 item_toybone"));
+        ItemDescriptor boneDescriptor = bone.itemDescriptor();
+        check(bone.isItem() && bone.isBuiltin(), "玩具骨头应为内置物品");
+        check(boneDescriptor.kind() == EntityKind.ITEM, "物品描述类型应为 ITEM");
+        check(boneDescriptor.layer() == EntityLayer.OVERLAY, "玩具骨头应位于覆盖层");
+        check(boneDescriptor.interactive(), "玩具骨头应可交互");
+        check(boneDescriptor.mainClass().equals(PetApi.DEFAULT_ITEM_CLASS), "玩具骨头应为纯数据物品");
+        check(boneDescriptor.animations().containsKey("default") && boneDescriptor.animations().containsKey("use"),
+            "玩具骨头应包含 default 与 use 动画");
+        check(bone.frames("default").size() == 4, "玩具骨头 default 应有 4 帧");
+        check(bone.frames("use").size() == 6, "玩具骨头 use 应有 6 帧");
+        check(bone.frameWidth() == 32 && bone.frameHeight() == 32, "玩具骨头帧尺寸应为 32x32");
+
+        // 物品实例：点击激活、使用动画与恢复待机
+        Item item = (Item) bone.newInstance();
+        FakeView itemView = new FakeView(boneDescriptor);
+        FakeInput itemInput = new FakeInput();
+        FakeStorage itemStorage = new FakeStorage();
+        FakeConfig itemConfig = new FakeConfig(bone.properties());
+        FakeSignalBus itemBus = new FakeSignalBus("item_toybone");
+        FakeItemContext itemContext = new FakeItemContext(
+            boneDescriptor, itemView, itemInput, itemStorage, itemConfig, itemBus
+        );
+        item.onLoad(itemContext);
+        check("default".equals(itemView.currentAnimation()), "物品加载后应播放 default，实际 " + itemView.currentAnimation());
+        item.onEvent(new PetEvent.PointerEntered(10, 10));
+        item.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 1, 10, 10));
+        Signal activation = itemBus.sent.stream()
+            .filter(signal -> Signals.ITEM_ACTIVATED.equals(signal.name()))
+            .findFirst()
+            .orElse(null);
+        check(activation != null, "点击可交互物品应广播 item.activated");
+        check(activation != null && "item_toybone".equals(activation.sourceId()) && activation.isBroadcast(),
+            "物品激活信号应以物品为来源广播");
+        check(activation != null && activation.payload() instanceof EntitySignal itemSignal
+            && "item_toybone".equals(itemSignal.entityId())
+            && "item".equals(itemSignal.kind())
+            && "activated".equals(itemSignal.action()),
+            "物品激活信号应携带物品自己的载荷");
+        // 物品支持拖拽：按住主键拖动后窗口跟随指针，且拖拽后的点击不会误触发激活
+        item.onEvent(new PetEvent.Pressed(PetEvent.Button.PRIMARY, 10, 10, 1));
+        item.onEvent(new PetEvent.Dragged(70, 50, 60, 40));
+        check(Math.abs(itemView.x() - 60) < 0.001 && Math.abs(itemView.y() - 40) < 0.001,
+            "物品窗口应跟随拖拽，实际位置 " + itemView.x() + "," + itemView.y());
+        item.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, 70, 50));
+        item.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 1, 70, 50));
+        long activationAfterDrag = itemBus.sent.stream()
+            .filter(signal -> Signals.ITEM_ACTIVATED.equals(signal.name()))
+            .count();
+        check(activationAfterDrag == 1, "拖拽结束后的点击不应再次激活物品，实际次数 " + activationAfterDrag);
+        // 拖拽之后再次正常点击仍可激活
+        item.onEvent(new PetEvent.Pressed(PetEvent.Button.PRIMARY, 80, 60, 1));
+        item.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, 80, 60));
+        item.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 1, 80, 60));
+        long activationAfterClick = itemBus.sent.stream()
+            .filter(signal -> Signals.ITEM_ACTIVATED.equals(signal.name()))
+            .count();
+        check(activationAfterClick == 2, "拖拽后再次点击应能激活物品，实际次数 " + activationAfterClick);
+        // 投掷：快速向右拖动后松手，玩具骨头会继续滑动一段距离再停稳
+        double pressX = itemView.x() + 10;
+        double pressY = itemView.y() + 10;
+        item.onEvent(new PetEvent.Pressed(PetEvent.Button.PRIMARY, pressX, pressY, 1));
+        for (int i = 1; i <= 4; i++) {
+            itemInput.now += 10_000_000L;
+            item.onEvent(new PetEvent.Dragged(pressX + i * 40, pressY, 40, 0));
+        }
+        item.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, pressX + 160, pressY));
+        double releaseX = itemView.x();
+        check(Math.abs(releaseX - (pressX - 10 + 160)) < 0.001, "松开前窗口应跟随拖动，实际 " + releaseX);
+        for (int i = 0; i < 300; i++) {
+            itemInput.now += 16_000_000L;
+            item.onTick(16_000_000L);
+        }
+        check(itemView.x() > releaseX + 10.0, "松手后玩具骨头应滑出一段距离，实际 " + itemView.x());
+        check(itemView.x() + itemView.width() <= 1920.0 + 0.001, "投掷后物品不应飞出屏幕");
+        double stoppedX = itemView.x();
+        itemInput.now += 16_000_000L;
+        item.onTick(16_000_000L);
+        check(Math.abs(itemView.x() - stoppedX) < 0.001, "玩具骨头滑动结束后应停稳");
+        check(itemBus.sent.stream().anyMatch(signal -> Signals.ITEM_LANDED.equals(signal.name())
+            && signal.payload() instanceof EntitySignal landSignal
+            && "item_toybone".equals(landSignal.entityId())), "投掷停稳后应广播 item.landed");
+        // 靠右边缘向右投掷时应被屏幕边界拦住
+        item.onEvent(new PetEvent.Pressed(PetEvent.Button.PRIMARY, itemView.x() + 10, itemView.y() + 10, 1));
+        itemInput.now += 10_000_000L;
+        item.onEvent(new PetEvent.Dragged(1659, itemView.y() + 10, 1659 - (itemView.x() + 10), 0));
+        item.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, 1659, itemView.y() + 10));
+        for (int i = 0; i < 120; i++) {
+            itemInput.now += 16_000_000L;
+            item.onTick(16_000_000L);
+        }
+        check(itemView.x() + itemView.width() <= 1920.0 + 0.001, "向右投掷不能越过屏幕右边界，实际 " + itemView.x());
+        // 收到 item.used 后播放使用动画，结束后回到待机
+        item.signal(Signal.direct(
+            Signals.ITEM_USED,
+            "pet_demo",
+            "item_toybone",
+            new EntitySignal("pet_demo", "pet", "used", 0, 0, 256, 256)
+        ));
+        check("use".equals(itemView.currentAnimation()), "收到 item.used 后物品应播放 use，实际 " + itemView.currentAnimation());
+        itemInput.now += 2_000_000_000L;
+        item.onTick(16_000_000L);
+        check(!"use".equals(itemView.currentAnimation()), "使用动画结束后物品应回到待机动画");
+
+        // 宠物与物品的完整信号互动：激活信号 → 宠物走到物品旁 → 回发 item.used
+        input.now += 10_000_000_000L;
+        pet.onTick(16_000_000L);
+        petBus.dispatch(new Signal(
+            Signals.ITEM_ACTIVATED,
+            "item_toybone",
+            "",
+            new EntitySignal("item_toybone", "item", "activated", 300, 300, 96, 96)
+        ));
+        boolean usedSignalArrived = false;
+        for (int i = 0; i < 300 && !usedSignalArrived; i++) {
+            input.now += 16_000_000L;
+            pet.onTick(16_000_000L);
+            usedSignalArrived = petBus.sent.stream().anyMatch(signal -> Signals.ITEM_USED.equals(signal.name()));
+        }
+        Signal used = petBus.sent.stream()
+            .filter(signal -> Signals.ITEM_USED.equals(signal.name()))
+            .findFirst()
+            .orElse(null);
+        check(used != null, "宠物到达物品旁后应定向发送 item.used");
+        check(used != null && "item_toybone".equals(used.targetId()) && "pet_demo".equals(used.sourceId()),
+            "item.used 应发给物品且来源为宠物");
+        check(used != null && used.payload() instanceof EntitySignal petSignal
+            && "pet_demo".equals(petSignal.entityId())
+            && "pet".equals(petSignal.kind())
+            && "used".equals(petSignal.action()),
+            "item.used 应携带宠物自己的载荷");
+        check("touch".equals(view.currentAnimation()), "宠物使用物品时应播放 touch，实际 " + view.currentAnimation());
+        check(Math.abs(view.x() - (300 + 48 - 128)) < 1.0 && Math.abs(view.y() - (396 - 256)) < 1.0,
+            "宠物应走到物品旁，实际位置 " + view.x() + "," + view.y());
+        // 玩具骨头被抛出并停稳后广播 item.landed，附近的宠物应再次靠近新落点互动
+        long usedBefore = petBus.sent.stream().filter(signal -> Signals.ITEM_USED.equals(signal.name())).count();
+        input.now += 5_000_000_000L;
+        pet.onTick(16_000_000L);
+        petBus.dispatch(new Signal(
+            Signals.ITEM_LANDED,
+            "item_toybone",
+            "",
+            new EntitySignal("item_toybone", "item", "landed", 500, 300, 96, 96)
+        ));
+        long usedAfter = usedBefore;
+        for (int i = 0; i < 300 && usedAfter == usedBefore; i++) {
+            input.now += 16_000_000L;
+            pet.onTick(16_000_000L);
+            usedAfter = petBus.sent.stream().filter(signal -> Signals.ITEM_USED.equals(signal.name())).count();
+        }
+        check(usedAfter > usedBefore, "宠物收到 item.landed 后应靠近落点并再次发送 item.used");
+        check(Math.abs(view.x() - (500 + 48 - 128)) < 1.0 && Math.abs(view.y() - (396 - 256)) < 1.0,
+            "宠物应走到抛出后的落点旁，实际位置 " + view.x() + "," + view.y());
+
+        // 依次验证纯数据宠物、物品 jar 与内置实体的删除保护
         verifyAssetOnlyPet(loaded);
+        verifyItemJar(bone);
         verifyBuiltinNotDeletable(directory, loaded);
+        verifySettingsAndDataDirectory();
+        item.onUnload();
         pet.onUnload();
         loaded.close();
+        bone.close();
+        blue.close();
 
         // 输出通过的断言总数，供调用方判断结果
-        System.out.println("PET LOADER SMOKE OK checks=" + checks);
+        System.out.println("ENTITY LOADER SMOKE OK checks=" + checks);
     }
 
     /**
      * 校验删除保护
-     * 确认内置宠物不允许被删除，并检查错误信息说明了具体原因
+     * 确认内置实体不允许被删除，并检查错误信息说明了具体原因
      */
-    private static void verifyBuiltinNotDeletable(PetDirectory directory, LoadedPet builtin) {
+    private static void verifyBuiltinNotDeletable(EntityDirectory directory, LoadedEntity builtin) {
         try {
             directory.delete(builtin);
-            throw new AssertionError("内置宠物不应允许删除");
+            throw new AssertionError("内置实体不应允许删除");
         } catch (IOException expected) {
-            check(expected.getMessage().contains("内置宠物"), "删除内置宠物的错误信息应说明原因");
+            check(expected.getMessage().contains("内置实体"), "删除内置实体的错误信息应说明原因");
         }
     }
 
@@ -157,7 +340,7 @@ public final class LoaderSmoke {
      * 校验纯数据宠物
      * 用临时 jar 构造只含配置与图片的宠物，验证其回退到内置实现并复用内置互动
      */
-    private static void verifyAssetOnlyPet(LoadedPet source) throws Exception {
+    private static void verifyAssetOnlyPet(LoadedEntity source) throws Exception {
         // 借用示例宠物的首帧作为临时宠物的图片
         byte[] frame = source.frames("default").get(0);
         Path temp = Files.createTempDirectory("screenwolf-smoke");
@@ -165,14 +348,14 @@ public final class LoaderSmoke {
         try {
             // 只声明最小配置，不提供自定义宠物入口类
             String properties = """
-                schema=2
+                schema=%d
                 id=asset_only
                 name=AssetOnly
                 version=1.0.0
                 scale=2
                 defaultAnimation=default
                 fps=8
-                """;
+                """.formatted(PetApi.VERSION);
             // 把配置与单帧图片写入临时 jar
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
                 put(zip, "pet.properties", properties.getBytes(StandardCharsets.UTF_8));
@@ -180,14 +363,17 @@ public final class LoaderSmoke {
             }
 
             // 缺少自定义入口类时应使用内置的 BasicPet
-            try (LoadedPet assetOnly = new PetJarLoader().load(jar)) {
+            try (LoadedEntity assetOnly = new EntityJarLoader().load(jar)) {
                 check(assetOnly.descriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "纯数据宠物应使用 BasicPet");
-                Pet basic = assetOnly.newInstance();
-                FakeView view = new FakeView(assetOnly.descriptor());
+                check(assetOnly.kind() == EntityKind.PET, "pet.properties 应被识别为宠物");
+                Pet basic = (Pet) assetOnly.newInstance();
+                FakeView view = new FakeView(assetOnly.petDescriptor());
                 FakeInput input = new FakeInput();
                 FakeStorage storage = new FakeStorage();
                 FakeConfig config = new FakeConfig(assetOnly.properties());
-                FakeContext context = new FakeContext(assetOnly.descriptor(), view, input, storage, config);
+                FakeContext context = new FakeContext(
+                    assetOnly.petDescriptor(), view, input, storage, config, new FakeSignalBus("asset_only")
+                );
                 basic.onLoad(context);
                 check("default".equals(view.currentAnimation()), "纯数据宠物应播放 default");
                 basic.onEvent(new PetEvent.PointerEntered(10, 10));
@@ -198,6 +384,115 @@ public final class LoaderSmoke {
             // 无论断言结果如何都清理临时文件
             Files.deleteIfExists(jar);
             Files.deleteIfExists(temp);
+        }
+    }
+
+    /**
+     * 校验纯数据物品
+     * 用临时 jar 构造只含 item.properties 与图片的物品，验证清单文件名推断类型、层级与入口类回退，
+     * 同时确认把它当作宠物导入会被拒绝
+     */
+    private static void verifyItemJar(LoadedEntity bone) throws Exception {
+        byte[] frame = bone.frames("default").get(0);
+        Path temp = Files.createTempDirectory("screenwolf-item-smoke");
+        Path jar = temp.resolve("asset_item.jar");
+        try {
+            String properties = """
+                schema=%d
+                id=asset_item
+                name=AssetItem
+                version=1.0.0
+                scale=2
+                layer=background
+                interactive=false
+                defaultAnimation=default
+                fps=8
+                """.formatted(PetApi.VERSION);
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+                put(zip, "item.properties", properties.getBytes(StandardCharsets.UTF_8));
+                put(zip, "assets/animations/default/frame_0001.png", frame);
+            }
+
+            try (LoadedEntity assetItem = new EntityJarLoader().load(jar)) {
+                check(assetItem.kind() == EntityKind.ITEM, "item.properties 应被识别为物品");
+                check(assetItem.itemDescriptor().layer() == EntityLayer.BACKGROUND, "物品应解析背景层");
+                check(!assetItem.itemDescriptor().interactive(), "物品应解析装饰开关");
+                check(assetItem.descriptor().mainClass().equals(PetApi.DEFAULT_ITEM_CLASS), "纯数据物品应使用 BasicItem");
+                Item item = (Item) assetItem.newInstance();
+                FakeView view = new FakeView(assetItem.itemDescriptor());
+                FakeInput input = new FakeInput();
+                FakeStorage storage = new FakeStorage();
+                FakeConfig config = new FakeConfig(assetItem.properties());
+                FakeSignalBus bus = new FakeSignalBus("asset_item");
+                FakeItemContext context = new FakeItemContext(
+                    assetItem.itemDescriptor(), view, input, storage, config, bus
+                );
+                item.onLoad(context);
+                check("default".equals(view.currentAnimation()), "纯数据物品应播放 default");
+                // 装饰物品不响应悬停与点击激活，但仍然可以拖拽摆放
+                item.onEvent(new PetEvent.PointerEntered(10, 10));
+                item.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 1, 10, 10));
+                check(bus.sent.stream().noneMatch(signal -> Signals.ITEM_ACTIVATED.equals(signal.name())),
+                    "装饰物品不应广播激活信号");
+                item.onEvent(new PetEvent.Pressed(PetEvent.Button.PRIMARY, 12, 12, 1));
+                item.onEvent(new PetEvent.Dragged(92, 52, 80, 40));
+                item.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, 92, 52));
+                check(Math.abs(view.x() - 80) < 0.001 && Math.abs(view.y() - 40) < 0.001,
+                    "装饰物品也应支持拖拽，实际位置 " + view.x() + "," + view.y());
+                item.onUnload();
+            }
+
+            // 同一物品 jar 作为宠物导入时应被拒绝，且不会复制到实体目录
+            Path tempDir = Files.createTempDirectory("screenwolf-item-dir");
+            try {
+                EntityDirectory tempDirectory = new EntityDirectory(tempDir);
+                boolean rejected = false;
+                try {
+                    tempDirectory.importJar(jar, EntityKind.PET);
+                } catch (IOException expected) {
+                    rejected = true;
+                }
+                check(rejected, "物品 jar 不应能通过宠物导入");
+                check(tempDirectory.listJars().isEmpty(), "被拒绝的 jar 不应复制到实体目录");
+            } finally {
+                Files.deleteIfExists(tempDir);
+            }
+        } finally {
+            Files.deleteIfExists(jar);
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /**
+     * 校验设置与数据目录
+     * 验证物品放置状态可以随设置保存并读取，数据目录准备时会建立 entities 等标准子目录
+     */
+    private static void verifySettingsAndDataDirectory() throws Exception {
+        Path temp = Files.createTempDirectory("screenwolf-config-smoke");
+        try {
+            Path settingsFile = temp.resolve("settings.properties");
+            AppSettings settings = new AppSettings();
+            check(!settings.isItemEnabled("item_toybone", false), "未手动设置时应使用实体配置的默认不放置状态");
+            settings.setItemEnabled("item_toybone", true, false);
+            settings.save(settingsFile);
+            AppSettings loaded = AppSettings.load(settingsFile);
+            check(loaded.isItemEnabled("item_toybone", false), "物品放置状态应随设置保存");
+
+            // 数据目录准备应创建 entities 目录且不创建其他实体目录
+            Path freshRoot = temp.resolve("fresh-data");
+            DataDirectory.prepare(freshRoot);
+            check(Files.isDirectory(freshRoot.resolve(DataDirectory.ENTITIES_DIR)), "数据目录应包含 entities");
+            check(!Files.exists(freshRoot.resolve("pets")), "数据目录不应创建 pets 目录");
+        } finally {
+            try (var walk = Files.walk(temp)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ignored) {
+                        // 清理临时文件失败不影响测试结果
+                    }
+                });
+            }
         }
     }
 
@@ -227,7 +522,7 @@ public final class LoaderSmoke {
      *
      * 记录动画与窗口状态，替代真实的 JavaFX 宠物窗口
      */
-    private static final class FakeView implements PetView {
+    private static final class FakeView implements PetView, ItemView {
         // 该宠物可用的动画名称集合
         private final Set<String> animations;
         // 当前播放的动画名称
@@ -249,7 +544,7 @@ public final class LoaderSmoke {
          * 创建模拟视图
          * 依据宠物描述初始化可用动画与默认动画
          */
-        private FakeView(PetDescriptor descriptor) {
+        private FakeView(EntityDescriptor descriptor) {
             this.animations = descriptor.animations().keySet();
             this.current = descriptor.defaultAnimation();
         }
@@ -686,6 +981,8 @@ public final class LoaderSmoke {
         private final FakeStorage storage;
         // 测试用宠物配置
         private final FakeConfig config;
+        // 测试用信号总线
+        private final FakeSignalBus signals;
 
         /**
          * 创建模拟上下文
@@ -696,13 +993,15 @@ public final class LoaderSmoke {
             FakeView view,
             FakeInput input,
             FakeStorage storage,
-            FakeConfig config
+            FakeConfig config,
+            FakeSignalBus signals
         ) {
             this.descriptor = descriptor;
             this.view = view;
             this.input = input;
             this.storage = storage;
             this.config = config;
+            this.signals = signals;
         }
 
         /**
@@ -775,6 +1074,236 @@ public final class LoaderSmoke {
         @Override
         public void showBubble(String text, long millis) {
             System.out.println("[smoke] bubble: " + text);
+        }
+
+        /**
+         * 读取信号总线
+         * 返回测试用信号总线
+         */
+        @Override
+        public SignalBus signals() {
+            return signals;
+        }
+    }
+
+    /**
+     * 模拟物品上下文
+     *
+     * 聚合物品测试替身，为物品提供物品描述、物品视图、输入、存储、配置与信号总线
+     */
+    private static final class FakeItemContext implements ItemContext {
+        // 物品描述信息
+        private final ItemDescriptor descriptor;
+        // 测试用物品视图
+        private final FakeView view;
+        // 测试用输入快照
+        private final FakeInput input;
+        // 测试用物品存储
+        private final FakeStorage storage;
+        // 测试用物品配置
+        private final FakeConfig config;
+        // 测试用信号总线
+        private final FakeSignalBus signals;
+
+        /**
+         * 创建模拟上下文
+         * 保存上下文所需的各个组件
+         */
+        private FakeItemContext(
+            ItemDescriptor descriptor,
+            FakeView view,
+            FakeInput input,
+            FakeStorage storage,
+            FakeConfig config,
+            FakeSignalBus signals
+        ) {
+            this.descriptor = descriptor;
+            this.view = view;
+            this.input = input;
+            this.storage = storage;
+            this.config = config;
+            this.signals = signals;
+        }
+
+        /**
+         * 读取标识
+         * 返回物品标识
+         */
+        @Override
+        public String id() {
+            return descriptor.id();
+        }
+
+        /**
+         * 读取描述
+         * 返回物品描述信息
+         */
+        @Override
+        public ItemDescriptor descriptor() {
+            return descriptor;
+        }
+
+        /**
+         * 读取视图
+         * 返回物品视图
+         */
+        @Override
+        public ItemView view() {
+            return view;
+        }
+
+        /**
+         * 读取输入快照
+         * 返回输入快照
+         */
+        @Override
+        public InputSnapshot input() {
+            return input;
+        }
+
+        /**
+         * 读取存储
+         * 返回物品存储
+         */
+        @Override
+        public PetStorage storage() {
+            return storage;
+        }
+
+        /**
+         * 读取配置
+         * 返回物品配置
+         */
+        @Override
+        public PetConfig config() {
+            return config;
+        }
+
+        /**
+         * 输出日志
+         * 把日志写入标准输出
+         */
+        @Override
+        public void log(String message) {
+            System.out.println("[smoke-item] " + message);
+        }
+
+        /**
+         * 输出气泡
+         * 把气泡文字写入标准输出
+         */
+        @Override
+        public void showBubble(String text, long millis) {
+            System.out.println("[smoke-item] bubble: " + text);
+        }
+
+        /**
+         * 读取信号总线
+         * 返回测试用信号总线
+         */
+        @Override
+        public SignalBus signals() {
+            return signals;
+        }
+    }
+
+    /**
+     * 模拟信号总线
+     *
+     * 内存实现：记录当前实体发出的信号，支持订阅、取消订阅与手动派发信号，
+     * 用于在不依赖 JavaFX 的情况下验证宠物与物品的信号交互
+     */
+    private static final class FakeSignalBus implements SignalBus {
+        // 总线所属实体 id，发送信号时自动写成来源
+        private final String ownerId;
+        // 已发出的信号记录，保持发送顺序
+        private final List<Signal> sent = new ArrayList<>();
+        // 信号名到监听器的订阅表
+        private final Map<String, List<SignalListener>> listeners = new LinkedHashMap<>();
+
+        /**
+         * 创建模拟总线
+         * 记录所属实体 id
+         */
+        private FakeSignalBus(String ownerId) {
+            this.ownerId = ownerId;
+        }
+
+        /**
+         * 发送信号
+         * 写入来源 id 后记录，并同步投递给本地订阅者
+         */
+        @Override
+        public void send(Signal signal) {
+            Signal enriched = new Signal(signal.name(), ownerId, signal.targetId(), signal.payload());
+            sent.add(enriched);
+            deliver(enriched);
+        }
+
+        /**
+         * 派发外部信号
+         * 模拟路由器把来自其他实体的信号投递给当前实体
+         */
+        private void dispatch(Signal signal) {
+            deliver(signal);
+        }
+
+        /**
+         * 投递信号
+         * 通知精确订阅者与通配符订阅者，定向信号只投递给当前实体时才生效
+         */
+        private void deliver(Signal signal) {
+            if (!signal.isFor(ownerId) && !signal.isBroadcast()) {
+                return;
+            }
+            notifyAll(signal, listeners.get(signal.name()));
+            notifyAll(signal, listeners.get(Signals.WILDCARD));
+        }
+
+        /**
+         * 逐个通知监听器
+         * 复制列表后遍历，避免回调中修改订阅导致并发修改
+         */
+        private void notifyAll(Signal signal, List<SignalListener> list) {
+            if (list == null) {
+                return;
+            }
+            for (SignalListener listener : List.copyOf(list)) {
+                listener.onSignal(signal);
+            }
+        }
+
+        /**
+         * 订阅信号
+         * 同一监听器重复订阅只保留一次
+         */
+        @Override
+        public void subscribe(String name, SignalListener listener) {
+            List<SignalListener> list = listeners.computeIfAbsent(name, key -> new ArrayList<>());
+            if (!list.contains(listener)) {
+                list.add(listener);
+            }
+        }
+
+        /**
+         * 取消订阅
+         * 移除指定信号名下的监听器
+         */
+        @Override
+        public void unsubscribe(String name, SignalListener listener) {
+            List<SignalListener> list = listeners.get(name);
+            if (list != null) {
+                list.remove(listener);
+            }
+        }
+
+        /**
+         * 清空订阅
+         * 移除全部监听器
+         */
+        @Override
+        public void clear() {
+            listeners.clear();
         }
     }
 }

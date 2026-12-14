@@ -50,7 +50,6 @@ final class DebugStage {
         Assets.applyIcon(stage);
 
         output.setFocusTraversable(false);
-        output.setFixedCellSize(20);
         output.setStyle(
             "-fx-font-family: 'Consolas', 'Cascadia Mono', 'Courier New', monospace;"
                 + " -fx-font-size: 13px;"
@@ -67,8 +66,9 @@ final class DebugStage {
             protected void updateItem(String item, boolean empty) {
                 super.updateItem(item, empty);
                 setText(empty ? null : item);
+                setWrapText(true);
                 setTextFill(Color.web("#D4D4D4"));
-                setStyle("-fx-background-color: transparent; -fx-padding: 0 8;");
+                setStyle("-fx-background-color: transparent; -fx-padding: 4 8;");
             }
         });
 

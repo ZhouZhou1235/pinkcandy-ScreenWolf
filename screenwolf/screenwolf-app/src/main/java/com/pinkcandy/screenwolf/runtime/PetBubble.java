@@ -1,6 +1,8 @@
 package com.pinkcandy.screenwolf.runtime;
 
+import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
+import javafx.animation.Timeline;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
@@ -17,8 +19,8 @@ import javafx.util.Duration;
  *
  * <p>宠物头顶的消息气泡：透明无边框的置顶窗口，只显示一段文字，超时后自动隐藏。</p>
  *
- * <p>气泡使用独立的 Stage，不改变宠物窗口本身的场景内容；位置按宠物坐标计算，并夹紧在
- * 屏幕可视区域内，上方放不下时改到宠物下方显示。</p>
+ * <p>气泡使用独立的 Stage，不改变宠物窗口本身的场景内容；位置始终在宠物窗口上边缘的正上方，
+ * 水平居中并夹紧在屏幕可视区域内。气泡显示期间会周期性置顶，避免被移动或获得焦点的宠物窗口遮挡。</p>
  */
 final class PetBubble implements AutoCloseable {
     // 气泡窗口，透明无边框且始终置顶
@@ -27,6 +29,16 @@ final class PetBubble implements AutoCloseable {
     private final Label label = new Label();
     // 自动隐藏计时器，每次重新显示都会重新计时
     private final PauseTransition hide = new PauseTransition(Duration.millis(3000));
+    // 气泡窗口标题，作为在 Windows 上查找并接管原生窗口的唯一标识
+    private final String windowTitle = "ScreenWolfBubble-" + System.identityHashCode(this);
+    // Windows 原生窗口句柄，未接管或非 Windows 平台为 0
+    private long nativeHandle;
+    // 气泡显示期间周期性把气泡窗口重新置顶，避免被实体窗口盖住
+    private final Timeline keepOnTop = new Timeline(new KeyFrame(Duration.millis(100), event -> {
+        if (stage.isShowing() && nativeHandle != 0L) {
+            Win32Window.moveToTop(nativeHandle);
+        }
+    }));
 
     /**
      * 创建气泡窗口
@@ -37,54 +49,73 @@ final class PetBubble implements AutoCloseable {
         if (owner != null) {
             stage.initOwner(owner);
         }
+        stage.setTitle(windowTitle);
         stage.setAlwaysOnTop(true);
         stage.setResizable(false);
 
         label.setWrapText(true);
         label.setMaxWidth(280);
         label.setStyle("""
-            -fx-background-color: rgba(255,255,255,0.96);
-            -fx-background-radius: 12;
+            -fx-background-color: #F8F8FF;
+            -fx-background-radius: 0;
+            -fx-border-color: #00008B;
+            -fx-border-width: 1;
+            -fx-border-radius: 0;
             -fx-padding: 8 12 8 12;
-            -fx-text-fill: #333333;
-            -fx-font-size: 13px;
-            -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.28), 8, 0.2, 0, 2);
+            -fx-text-fill: #00008B;
+            -fx-font-size: 18px;
             """);
 
         // 根容器保持透明，气泡背景由 Label 自己绘制
         StackPane root = new StackPane(label);
         root.setStyle("-fx-background-color: transparent;");
         stage.setScene(new Scene(root, Color.TRANSPARENT));
-        hide.setOnFinished(event -> stage.hide());
+        keepOnTop.setCycleCount(Timeline.INDEFINITE);
+        hide.setOnFinished(event -> {
+            keepOnTop.stop();
+            stage.hide();
+            Win32Window.release(nativeHandle);
+            nativeHandle = 0L;
+        });
     }
 
     /**
      * 显示气泡
-     * 在宠物头顶弹出气泡，并启动自动隐藏计时。
-     * 文本为空时直接忽略；水平方向以宠物中心对齐，并按屏幕边缘留 4px 夹紧。
-     * 上方空间不足时改为显示在宠物下方 8px 处。
+     * 在宠物窗口上边缘正上方弹出气泡，并启动自动隐藏计时。
+     * 文本为空时直接忽略；水平方向以宠物中心对齐并按屏幕边缘留 4px 夹紧，
+     * 上方空间不足时贴到屏幕上边缘，始终保持在宠物窗口之上且不被遮挡。
      */
     void show(String text, double petX, double petY, double petWidth, long millis) {
         if (text == null || text.isBlank()) {
             return;
         }
         label.setText(text);
+        long previousForeground = Win32Window.captureForeground();
         stage.show();
+        stage.sizeToScene();
+        stage.getScene().getRoot().applyCss();
+        stage.getScene().getRoot().layout();
         stage.sizeToScene();
 
         double width = stage.getWidth();
         double height = stage.getHeight();
-        double x = petX + petWidth / 2.0 - width / 2.0;
-        // 默认放在宠物上方，留 8px 间距
+        // 水平居中于宠物窗口，显示在窗口上边缘正上方并留出间距
+        double x = petX + (petWidth - width) / 2.0;
         double y = petY - height - 8;
 
         Rectangle2D bounds = screenBounds(petX, petY);
         x = Math.max(bounds.getMinX() + 4, Math.min(x, bounds.getMaxX() - width - 4));
-        if (y < bounds.getMinY() + 4) {
-            y = petY + 8;
-        }
+        // 上方空间不足时贴到屏幕顶部，不再跳到宠物下方
+        y = Math.max(bounds.getMinY() + 4, y);
         stage.setX(x);
         stage.setY(y);
+        Win32Window.release(nativeHandle);
+        nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
+        // 立即并把气泡保持在实体窗口之上，避免被宠物挡住
+        if (nativeHandle != 0L) {
+            Win32Window.moveToTop(nativeHandle);
+        }
+        keepOnTop.playFromStart();
 
         hide.stop();
         hide.setDuration(Duration.millis(Math.max(500, millis)));
@@ -110,6 +141,9 @@ final class PetBubble implements AutoCloseable {
     @Override
     public void close() {
         hide.stop();
+        keepOnTop.stop();
+        Win32Window.release(nativeHandle);
+        nativeHandle = 0L;
         stage.close();
     }
 }

@@ -1,6 +1,6 @@
 package com.pinkcandy.screenwolf.loader;
 
-import com.pinkcandy.screenwolf.api.pet.Pet;
+import com.pinkcandy.screenwolf.api.entity.Entity;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -16,15 +16,18 @@ import java.util.Properties;
 import java.util.TreeMap;
 
 /**
- * 内置宠物来源
+ * 内置实体来源
  *
- * 宠物资源存放在 classpath 中，base 相对于类路径根。
+ * 实体资源存放在 classpath 中，base 相对于类路径根。
  *
  * <p>base 会被规范化为不带前导斜杠、统一用斜杠分隔且以斜杠结尾的形式，读取时再拼回
  * 绝对资源路径。</p>
  */
-final class ClasspathPetSource implements PetSource {
-    // 规范化后的 classpath 目录，形如 builtin/demo_wolf/
+final class ClasspathEntitySource implements EntitySource {
+    // 清单条目的查找顺序，宠物与物品分别使用对应的清单名
+    private static final String[] MANIFEST_ENTRIES = {"pet.properties", "item.properties", "entity.properties"};
+
+    // 规范化后的 classpath 目录，形如 builtin/pet_demo/
     private final String base;
     // 展示名，用于界面与错误信息
     private final String displayName;
@@ -33,7 +36,7 @@ final class ClasspathPetSource implements PetSource {
      * 创建实例
      * 统一分隔符并去掉前导斜杠，保证 base 总以斜杠结尾
      */
-    ClasspathPetSource(String base, String displayName) {
+    ClasspathEntitySource(String base, String displayName) {
         String normalized = base.replace('\\', '/').strip();
         while (normalized.startsWith("/")) {
             normalized = normalized.substring(1);
@@ -56,7 +59,7 @@ final class ClasspathPetSource implements PetSource {
 
     /**
      * 获取默认 id
-     * 用 base 的最后一级目录名，如 builtin/demo_wolf/ 得到 demo_wolf
+     * 用 base 的最后一级目录名，如 builtin/pet_demo/ 得到 pet_demo
      */
     @Override
     public String defaultId() {
@@ -66,23 +69,25 @@ final class ClasspathPetSource implements PetSource {
     }
 
     /**
-     * 读取配置
-     * 读取 classpath 根目录下的 pet.properties，不存在时返回 null
+     * 读取清单
+     * 按 pet.properties、item.properties、entity.properties 的顺序读取第一个存在的清单
      */
     @Override
-    public Properties properties() throws IOException {
-        byte[] data = read("pet.properties");
-        if (data == null) {
-            return null;
+    public Manifest manifest() throws IOException {
+        for (String entry : MANIFEST_ENTRIES) {
+            byte[] data = read(entry);
+            if (data != null) {
+                Properties properties = new Properties();
+                try (InputStreamReader reader = new InputStreamReader(
+                    new ByteArrayInputStream(data),
+                    StandardCharsets.UTF_8
+                )) {
+                    properties.load(reader);
+                }
+                return new Manifest(entry, properties);
+            }
         }
-        Properties properties = new Properties();
-        try (InputStreamReader reader = new InputStreamReader(
-            new ByteArrayInputStream(data),
-            StandardCharsets.UTF_8
-        )) {
-            properties.load(reader);
-        }
-        return properties;
+        return null;
     }
 
     /**
@@ -109,7 +114,7 @@ final class ClasspathPetSource implements PetSource {
             if (line.startsWith("/") || line.contains("..")) {
                 throw new IOException("动画清单包含非法路径 " + line);
             }
-            if (!JarPetSource.isImage(line)) {
+            if (!JarEntitySource.isImage(line)) {
                 continue;
             }
             int slash = line.indexOf('/');
@@ -117,7 +122,7 @@ final class ClasspathPetSource implements PetSource {
                 continue;
             }
             String animation = slash < 0
-                ? JarPetSource.stripExtension(line)
+                ? JarEntitySource.stripExtension(line)
                 : line.substring(0, slash);
             if (animation.isBlank() || animation.startsWith(".")) {
                 continue;
@@ -134,7 +139,7 @@ final class ClasspathPetSource implements PetSource {
     @Override
     public byte[] read(String entry) throws IOException {
         String path = "/" + base + entry;
-        try (InputStream in = ClasspathPetSource.class.getResourceAsStream(path)) {
+        try (InputStream in = ClasspathEntitySource.class.getResourceAsStream(path)) {
             if (in == null) {
                 return null;
             }
@@ -144,16 +149,16 @@ final class ClasspathPetSource implements PetSource {
 
     /**
      * 创建类加载器
-     * 内置宠物类已在应用 classpath 中，创建空 URL 的类加载器复用应用类加载器
+     * 内置实体类已在应用 classpath 中，创建空 URL 的类加载器复用应用类加载器
      */
     @Override
-    public PetClassLoader newClassLoader() {
-        return new PetClassLoader(new URL[0], Pet.class.getClassLoader());
+    public EntityClassLoader newClassLoader() {
+        return new EntityClassLoader(new URL[0], Entity.class.getClassLoader());
     }
 
     /**
      * 获取来源路径
-     * 内置宠物没有独立文件，固定返回 null
+     * 内置实体没有独立文件，固定返回 null
      */
     @Override
     public Path path() {
@@ -161,7 +166,7 @@ final class ClasspathPetSource implements PetSource {
     }
 
     /**
-     * 判断内置宠物
+     * 判断内置实体
      * 内置来源固定返回 true
      */
     @Override

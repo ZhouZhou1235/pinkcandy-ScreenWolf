@@ -1,10 +1,10 @@
 package com.pinkcandy.screenwolf;
 
 import com.pinkcandy.screenwolf.data.DataDirectory;
-import com.pinkcandy.screenwolf.loader.LoadedPet;
-import com.pinkcandy.screenwolf.loader.PetDirectory;
+import com.pinkcandy.screenwolf.loader.EntityDirectory;
+import com.pinkcandy.screenwolf.loader.LoadedEntity;
+import com.pinkcandy.screenwolf.runtime.EntityRuntime;
 import com.pinkcandy.screenwolf.runtime.GlobalInput;
-import com.pinkcandy.screenwolf.runtime.PetRuntime;
 
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
@@ -19,6 +19,7 @@ import javafx.scene.control.Label;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -41,23 +42,20 @@ import java.util.List;
  * <p>宠物由透明置顶的独立窗口渲染，主类本身不参与画面绘制。</p>
  */
 public final class ScreenWolfApp extends Application {
-    // 全局帧定时器，每帧推进输入快照与宠物运行时
+    // 全局帧定时器，游戏运行时每帧推进输入快照与实体运行时
     private final AnimationTimer animationTimer = new AnimationTimer() {
-        // 上一帧的纳秒时间戳，0 表示尚未建立时间基准
-        private long lastNanos;
-
         /**
          * 每帧回调
-         * 跳过首帧以建立时间基准，限制单帧步长后推进输入与宠物运行时
+         * 跳过首帧以建立时间基准，限制单帧步长后推进输入与实体运行时
          */
         @Override
         public void handle(long now) {
-            if (lastNanos == 0L) {
-                lastNanos = now;
+            if (lastFrameNanos == 0L) {
+                lastFrameNanos = now;
                 return;
             }
-            long deltaNanos = Math.min(now - lastNanos, 100_000_000L);
-            lastNanos = now;
+            long deltaNanos = Math.min(now - lastFrameNanos, 100_000_000L);
+            lastFrameNanos = now;
             if (globalInput != null) {
                 globalInput.updatePointer(false);
             }
@@ -66,6 +64,8 @@ public final class ScreenWolfApp extends Application {
             }
         }
     };
+    // 上一帧的纳秒时间戳，0 表示尚未建立时间基准；停止游戏时清零
+    private long lastFrameNanos;
 
     // 管理窗口
     private Stage manager;
@@ -75,12 +75,16 @@ public final class ScreenWolfApp extends Application {
     private TrayService tray;
     // 调试输出窗口，按需创建
     private DebugStage debugStage;
-    // 宠物 jar 目录，负责扫描与加载
-    private PetDirectory petDirectory;
-    // 宠物运行时，驱动所有已启动的宠物
-    private PetRuntime runtime;
+    // 当前打开的物品窗口，按需创建；开始游戏或修改设置后需要先关闭
+    private ItemStage itemStage;
+    // 实体 jar 目录，负责扫描与加载宠物与物品
+    private EntityDirectory entityDirectory;
+    // 实体运行时，驱动所有已启动的宠物与物品
+    private EntityRuntime runtime;
     // 全局输入监听，采集键鼠活动
     private GlobalInput globalInput;
+    // 系统输入钩子是否已经尝试注册，JNativeHook 注销后无法再次注册，因此只在首次开始游戏时启动一次
+    private boolean inputHookStarted;
     // 当前设置
     private AppSettings settings;
     // 数据目录，保存设置、存档与日志
@@ -96,6 +100,8 @@ public final class ScreenWolfApp extends Application {
     private Button startButton;
     // 打开宠物管理窗口的按钮
     private Button petsButton;
+    // 打开物品窗口的按钮
+    private Button itemsButton;
     // 打开设置窗口的按钮
     private Button settingsButton;
 
@@ -110,9 +116,10 @@ public final class ScreenWolfApp extends Application {
         try {
             dataDirectory = DataDirectory.resolve(getParameters().getRaw());
             DataDirectory.prepare(dataDirectory);
-            petDirectory = new PetDirectory(dataDirectory.resolve("pets"));
+            entityDirectory = new EntityDirectory(dataDirectory.resolve(DataDirectory.ENTITIES_DIR));
             settings = AppSettings.load(dataDirectory.resolve("settings.properties"));
             Lang.set(settings.language());
+            Ui.setCustomCss(settings.customCss());
             openLog();
         } catch (IOException e) {
             showAlert(Alert.AlertType.ERROR, Lang.t("启动失败", "Start failed"),
@@ -121,12 +128,11 @@ public final class ScreenWolfApp extends Application {
             return;
         }
 
+        // 全局输入监听在首次开始游戏时注册系统钩子，并保持到程序退出
         globalInput = new GlobalInput();
-        boolean nativeInput = globalInput.start();
         log("数据目录：" + dataDirectory);
-        log("系统输入监听：" + (nativeInput ? "已启用" : "不可用，退化为应用内统计"));
 
-        runtime = new PetRuntime(globalInput, dataDirectory.resolve("save"), this::log);
+        runtime = new EntityRuntime(globalInput, dataDirectory.resolve("save"), this::log);
 
         manager = buildManager(primaryStage);
         try {
@@ -134,6 +140,7 @@ public final class ScreenWolfApp extends Application {
                 this::showManager,
                 this::toggleGame,
                 this::openPetsFromTray,
+                this::openItemsFromTray,
                 this::openSettingsFromTray,
                 this::openDebugFromTray,
                 this::quit
@@ -256,14 +263,20 @@ public final class ScreenWolfApp extends Application {
         } else {
             Label title = new Label(AppInfo.name());
             title.getStyleClass().add("app-title");
+            title.setWrapText(true);
+            title.setMaxWidth(Double.MAX_VALUE);
             brand.getChildren().add(title);
         }
 
-        Label tagline = new Label(AppInfo.tagline());
-        tagline.getStyleClass().add("tagline");
-        tagline.setAlignment(Pos.CENTER);
-        tagline.setWrapText(true);
-        brand.getChildren().add(tagline);
+        if (settings == null || !settings.hideSubtitle()) {
+            String subtitle = settings == null ? "" : settings.subtitle();
+            Label tagline = new Label(subtitle == null || subtitle.isBlank() ? AppInfo.tagline() : subtitle);
+            tagline.getStyleClass().add("tagline");
+            tagline.setAlignment(Pos.CENTER);
+            tagline.setWrapText(true);
+            tagline.setMaxWidth(Double.MAX_VALUE);
+            brand.getChildren().add(tagline);
+        }
         return brand;
     }
 
@@ -284,7 +297,18 @@ public final class ScreenWolfApp extends Application {
         petsButton.setMaxWidth(Double.MAX_VALUE);
         petsButton.setOnAction(event -> openPets());
 
-        VBox bigColumn = new VBox(12, startButton, petsButton);
+        itemsButton = Ui.secondary(Lang.t("物品", "Items"), null, Ui.ICON_LARGE);
+        itemsButton.getStyleClass().addAll("big-button", "pets-button");
+        itemsButton.setPrefHeight(Ui.ICON_LARGE);
+        itemsButton.setMaxWidth(Double.MAX_VALUE);
+        itemsButton.setOnAction(event -> openItems());
+
+        HBox entityRow = new HBox(12, petsButton, itemsButton);
+        entityRow.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(petsButton, Priority.ALWAYS);
+        HBox.setHgrow(itemsButton, Priority.ALWAYS);
+
+        VBox bigColumn = new VBox(12, startButton, entityRow);
         bigColumn.setMaxWidth(Double.MAX_VALUE);
 
         settingsButton = Ui.ghost(Lang.t("设置", "Settings"), "gear", Ui.ICON_BUTTON);
@@ -340,17 +364,18 @@ public final class ScreenWolfApp extends Application {
 
     /**
      * 开始游戏
-     * 加载全部宠物 jar，筛出已启用的宠物后交给运行时启动。
-     * 没有可用宠物或所有宠物都加载失败时弹窗提示，成功启动后按设置收起管理窗口。
+     * 加载 entities 目录中的全部实体 jar，筛出已启用的宠物后交给运行时启动，
+     * 同时把全部物品交给运行时作为可放置目录，由设置决定哪些物品默认放置。
+     * 没有可用宠物或所有宠物都加载失败时弹窗提示并释放已加载实体，成功启动后按设置收起管理窗口。
      */
     private void startGame() {
-        if (petDirectory == null) {
+        if (entityDirectory == null) {
             showAlert(Alert.AlertType.ERROR, Lang.t("启动失败", "Start failed"),
-                Lang.t("宠物目录尚未初始化", "Pet directory is not initialized"));
+                Lang.t("实体目录尚未初始化", "Entity directory is not initialized"));
             return;
         }
         long startedAt = System.nanoTime();
-        PetDirectory.LoadReport report = petDirectory.loadAll();
+        EntityDirectory.LoadReport report = entityDirectory.loadAll();
         if (report.pets().isEmpty()) {
             String detail = report.errors().isEmpty()
                 ? Lang.t(
@@ -358,6 +383,7 @@ public final class ScreenWolfApp extends Application {
                     "Open the Pets window and add a pet jar. The jar must contain pet.properties."
                 )
                 : String.join("\n", report.errors());
+            report.entities().forEach(LoadedEntity::close);
             showAlert(
                 report.errors().isEmpty() ? Alert.AlertType.INFORMATION : Alert.AlertType.ERROR,
                 Lang.t("还没有可用的宠物", "No pets available"),
@@ -367,15 +393,17 @@ public final class ScreenWolfApp extends Application {
         }
 
         runtime.stop();
-        List<LoadedPet> selectedPets = new java.util.ArrayList<>();
-        for (LoadedPet pet : report.pets()) {
-            if (settings.isPetEnabled(pet.id())) {
+        List<LoadedEntity> selectedPets = new java.util.ArrayList<>();
+        for (LoadedEntity pet : report.pets()) {
+            if (settings.isPetEnabled(pet.id(), pet.petDescriptor().defaultEnabled())) {
                 selectedPets.add(pet);
             } else {
                 pet.close();
             }
         }
+        List<LoadedEntity> items = new java.util.ArrayList<>(report.items());
         if (selectedPets.isEmpty()) {
+            items.forEach(LoadedEntity::close);
             String detail = report.errors().isEmpty()
                 ? Lang.t(
                     "请打开“宠物”窗口，勾选至少一只要游玩的宠物。",
@@ -386,20 +414,31 @@ public final class ScreenWolfApp extends Application {
             return;
         }
 
-        List<String> failures = runtime.start(selectedPets, settings, petOwner != null ? petOwner : manager);
+        // 开始游戏前关闭物品窗口，游戏运行期间物品窗口不可用
+        closeItemStage();
+        List<String> failures = runtime.start(selectedPets, items, settings, petOwner != null ? petOwner : manager);
         if (runtime.count() == 0) {
+            runtime.stop();
             setRunning(false);
             showAlert(Alert.AlertType.ERROR, Lang.t("加载失败", "Load failed"), String.join("\n", failures));
             return;
         }
+        // 系统输入钩子只注册一次并保持到程序退出；JNativeHook 注销后事件分发器已被关闭，不能重新注册
+        if (globalInput != null && !inputHookStarted) {
+            inputHookStarted = true;
+            boolean nativeInput = globalInput.start();
+            log("系统输入监听：" + (nativeInput ? "已启用" : "不可用，退化为应用内统计"));
+        }
         setRunning(true);
+        lastFrameNanos = 0L;
+        animationTimer.start();
         long millis = (System.nanoTime() - startedAt) / 1_000_000L;
-        log("已启动 " + runtime.count() + " 只宠物（已启用 " + selectedPets.size() + " 只），耗时 " + millis + " ms");
+        log("已启动 " + runtime.count() + " 只宠物、" + runtime.itemCount() + " 个物品，耗时 " + millis + " ms");
 
         if (!failures.isEmpty() || !report.errors().isEmpty()) {
             List<String> all = new java.util.ArrayList<>(report.errors());
             all.addAll(failures);
-            showAlert(Alert.AlertType.WARNING, Lang.t("部分宠物加载失败", "Some pets failed to load"),
+            showAlert(Alert.AlertType.WARNING, Lang.t("部分实体加载失败", "Some entities failed to load"),
                 String.join("\n", all));
         }
 
@@ -414,9 +453,15 @@ public final class ScreenWolfApp extends Application {
      * 停止宠物运行时并恢复管理窗口的按钮状态
      */
     private void endGame() {
+        // 先停掉帧定时器，再关闭全部实体窗口，避免停止后主线程仍被每帧回调占用
+        animationTimer.stop();
+        lastFrameNanos = 0L;
         runtime.stop();
+        // 不注销 JNativeHook 系统钩子：注销会终止其事件分发线程，之后重新注册会触发 RejectedExecutionException
         setRunning(false);
         log("已结束游戏");
+        // 主动触发一次垃圾回收，让已关闭窗口的像素帧与类加载器内存尽快归还
+        Platform.runLater(System::gc);
     }
 
     /**
@@ -430,6 +475,10 @@ public final class ScreenWolfApp extends Application {
         }
         settingsButton.setDisable(value);
         petsButton.setDisable(value);
+        // 物品窗口只在游戏未运行时可用
+        if (itemsButton != null) {
+            itemsButton.setDisable(value);
+        }
 
         // 同步托盘菜单中的开始或结束状态
         if (tray != null) {
@@ -452,13 +501,24 @@ public final class ScreenWolfApp extends Application {
             updated -> {
                 String previousLanguage = settings.language();
                 boolean previousDebug = settings.isDebugEnabled();
+                String previousSubtitle = settings.subtitle();
+                boolean previousHideSubtitle = settings.hideSubtitle();
+                String previousCss = settings.customCss();
                 settings = updated;
+                // 物品窗口持有旧设置对象，设置变化后关闭并丢弃，下次打开时重新创建
+                closeItemStage();
                 if (runtime != null) {
                     runtime.applySettings(updated);
                 }
 
                 boolean languageChanged = !previousLanguage.equals(updated.language());
                 boolean debugChanged = previousDebug != updated.isDebugEnabled();
+                boolean subtitleChanged = !previousSubtitle.equals(updated.subtitle())
+                    || previousHideSubtitle != updated.hideSubtitle();
+                boolean cssChanged = !previousCss.equals(updated.customCss());
+                if (cssChanged) {
+                    Ui.setCustomCss(updated.customCss());
+                }
                 if (languageChanged) {
                     Lang.set(updated.language());
                     closeDebugWindow();
@@ -474,7 +534,7 @@ public final class ScreenWolfApp extends Application {
                 if (debugChanged && !updated.isDebugEnabled()) {
                     closeDebugWindow();
                 }
-                if ((languageChanged || debugChanged) && manager != null) {
+                if ((languageChanged || debugChanged || subtitleChanged || cssChanged) && manager != null) {
                     rebuildManagerContent(manager);
                 }
             }
@@ -487,12 +547,12 @@ public final class ScreenWolfApp extends Application {
      * 用于添加、删除与启用宠物 jar
      */
     private void openPets() {
-        if (petDirectory == null || settings == null) {
+        if (entityDirectory == null || settings == null) {
             return;
         }
         new PetsStage(
             manager,
-            petDirectory,
+            entityDirectory,
             settings,
             dataDirectory.resolve("settings.properties")
         ).show();
@@ -505,6 +565,44 @@ public final class ScreenWolfApp extends Application {
     private void openPetsFromTray() {
         showManager();
         openPets();
+    }
+
+    /**
+     * 打开物品窗口
+     * 窗口非模态，只在游戏未运行时可用；重复打开时先关闭旧窗口再创建新窗口，保证使用最新设置
+     */
+    private void openItems() {
+        if (entityDirectory == null || settings == null || running) {
+            return;
+        }
+        closeItemStage();
+        itemStage = new ItemStage(
+            manager,
+            entityDirectory,
+            settings,
+            dataDirectory.resolve("settings.properties")
+        );
+        itemStage.show();
+    }
+
+    /**
+     * 关闭物品窗口
+     * 隐藏当前物品窗口并清空引用，窗口隐藏事件会释放列表展示实体
+     */
+    private void closeItemStage() {
+        if (itemStage != null) {
+            itemStage.hide();
+            itemStage = null;
+        }
+    }
+
+    /**
+     * 从托盘打开物品窗口
+     * 先显示管理窗口，再打开物品窗口
+     */
+    private void openItemsFromTray() {
+        showManager();
+        openItems();
     }
 
     /**
@@ -567,32 +665,66 @@ public final class ScreenWolfApp extends Application {
 
     /**
      * 退出程序
-     * 停止定时器与运行时，关闭输入监听、托盘、调试窗口和各窗口后结束 JVM
+     * 先启动退出看门狗，再逐项执行清理并结束 JVM。清理步骤即使抛异常或因注销系统钩子而阻塞，
+     * 看门狗也会在限定时间内强制结束进程，避免任务管理器残留 OpenJDK 进程
      */
     void quit() {
         if (quitting) {
             return;
         }
         quitting = true;
-        animationTimer.stop();
-        if (runtime != null) {
-            runtime.stop();
-        }
-        if (globalInput != null) {
-            globalInput.close();
-        }
-        if (tray != null) {
-            tray.dispose();
-        }
-        closeDebugWindow();
-        closePetOwner();
-        if (manager != null) {
-            manager.close();
-        }
-        log("已退出");
-        closeLog();
-        Platform.exit();
+        // 看门狗为非守护线程：正常退出时随进程结束，清理卡住时由它强制终止 JVM
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(1500L);
+            } catch (InterruptedException ignored) {
+                // 被中断也继续执行强制退出
+            }
+            Runtime.getRuntime().halt(0);
+        }, "screenwolf-exit-watchdog");
+        watchdog.setDaemon(false);
+        watchdog.start();
+
+        runQuietly(animationTimer::stop);
+        runQuietly(this::closeItemStage);
+        runQuietly(() -> {
+            if (runtime != null) {
+                runtime.stop();
+            }
+        });
+        runQuietly(() -> {
+            if (globalInput != null) {
+                globalInput.close();
+            }
+        });
+        runQuietly(() -> {
+            if (tray != null) {
+                tray.dispose();
+            }
+        });
+        runQuietly(this::closeDebugWindow);
+        runQuietly(this::closePetOwner);
+        runQuietly(() -> {
+            if (manager != null) {
+                manager.close();
+            }
+        });
+        runQuietly(() -> log("已退出"));
+        runQuietly(this::closeLog);
+        runQuietly(Platform::exit);
         System.exit(0);
+    }
+
+    /**
+     * 安全执行清理步骤
+     * 捕获任意异常并输出到标准错误，避免某一步失败导致后续退出流程无法执行
+     */
+    private static void runQuietly(Runnable action) {
+        try {
+            action.run();
+        } catch (Throwable error) {
+            System.err.println("[screenwolf] 退出清理失败：" + error);
+        }
     }
 
     /**

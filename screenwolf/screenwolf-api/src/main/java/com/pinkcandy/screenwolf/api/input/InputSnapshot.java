@@ -21,7 +21,7 @@ public interface InputSnapshot {
 
     /**
      * 获取指针横坐标
-     * 鼠标指针当前所在的屏幕坐标
+     * 鼠标指针当前所在的屏幕坐标，宠物与物品都可用它朝向指针
      */
     double pointerX();
 
@@ -33,7 +33,7 @@ public interface InputSnapshot {
 
     /**
      * 判断指针是否在窗口内
-     * 鼠标指针当前是否位于宠物窗口内
+     * 鼠标指针当前是否位于当前实体窗口内
      */
     boolean pointerInside();
 
@@ -41,6 +41,7 @@ public interface InputSnapshot {
      * 获取空闲毫秒数
      * 距最近一次键鼠活动经过的毫秒数，用于判断用户是否空闲
      */
+
     long idleMillis();
 
     /**
