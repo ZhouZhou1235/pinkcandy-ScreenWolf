@@ -3,6 +3,7 @@ package com.pinkcandy.screenwolf.runtime;
 import com.pinkcandy.screenwolf.api.animation.AnimationClip;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.view.PetView;
+import com.pinkcandy.screenwolf.api.view.ScreenArea;
 import com.pinkcandy.screenwolf.loader.LoadedPet;
 
 import javafx.geometry.Rectangle2D;
@@ -350,6 +351,17 @@ public final class PetWindow implements PetView, AutoCloseable {
         return frameHeight * scale;
     }
 
+    @Override
+    public ScreenArea workArea() {
+        Rectangle2D bounds = currentScreenBounds();
+        return new ScreenArea(
+            bounds.getMinX(),
+            bounds.getMinY(),
+            bounds.getWidth(),
+            bounds.getHeight()
+        );
+    }
+
     boolean isPointerInside() {
         return pointerInside;
     }
@@ -384,5 +396,20 @@ public final class PetWindow implements PetView, AutoCloseable {
             return bounds;
         }
         return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /** 宠物窗口当前所在屏幕的工作区；窗口跨屏时取相交的第一块屏幕。 */
+    private Rectangle2D currentScreenBounds() {
+        double windowX = Double.isFinite(x()) ? x() : 0;
+        double windowY = Double.isFinite(y()) ? y() : 0;
+        for (Screen screen : Screen.getScreensForRectangle(
+            windowX,
+            windowY,
+            Math.max(1, width()),
+            Math.max(1, height())
+        )) {
+            return screen.getVisualBounds();
+        }
+        return Screen.getPrimary().getVisualBounds();
     }
 }

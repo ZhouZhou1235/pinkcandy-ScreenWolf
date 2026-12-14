@@ -5,6 +5,7 @@ import com.pinkcandy.screenwolf.loader.PetDirectory;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.beans.binding.Bindings;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -102,11 +103,13 @@ final class PetsStage {
                 Label name = new Label(item.name());
                 name.getStyleClass().add("pet-name");
                 String author = item.descriptor().author().isBlank() ? "未知作者" : item.descriptor().author();
+                String origin = item.isBuiltin() ? "内置宠物" : "号码：" + item.id();
                 Label meta = new Label(
-                    "号码："+item.id() + " 版本：" + item.descriptor().version() + " 作者：" + author
+                    origin + " 版本：" + item.descriptor().version() + " 作者：" + author
                 );
                 meta.getStyleClass().add("pet-meta");
                 Label description = new Label(item.descriptor().description());
+                description.getStyleClass().add("pet-description");
 
                 VBox text = new VBox(2, name, meta, description);
                 CheckBox enabled = new CheckBox("启用");
@@ -130,7 +133,13 @@ final class PetsStage {
         status.setWrapText(true);
 
         Button delete = Ui.danger("删除选中", "trashcan");
-        delete.disableProperty().bind(petList.getSelectionModel().selectedItemProperty().isNull());
+        delete.disableProperty().bind(Bindings.createBooleanBinding(
+            () -> {
+                LoadedPet selected = petList.getSelectionModel().getSelectedItem();
+                return selected == null || selected.isBuiltin();
+            },
+            petList.getSelectionModel().selectedItemProperty()
+        ));
         delete.setOnAction(event -> deletePet());
         Button open = Ui.secondary("打开目录", "open");
         open.setOnAction(event -> openDirectory());
@@ -226,6 +235,10 @@ final class PetsStage {
         LoadedPet selected = petList.getSelectionModel().getSelectedItem();
         if (selected == null) {
             showError("删除失败", "请先选中一只宠物");
+            return;
+        }
+        if (selected.isBuiltin()) {
+            showError("无法删除", "内置宠物不能删除");
             return;
         }
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);

@@ -13,9 +13,10 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * 数据目录中 {@code pets/} 文件夹的宠物 jar 管理。
+ * 宠物来源管理：内置宠物 + 数据目录中 {@code pets/} 文件夹的宠物 jar。
  *
- * <p>扫描、导入、删除都只操作 jar 文件；jar 内部资产由 {@link PetJarLoader} 读取。</p>
+ * <p>内置宠物随主程序发布、不可删除；扫描、导入、删除用户 jar 时只操作文件，
+ * jar 内部资产由 {@link PetJarLoader} 读取。</p>
  */
 public final class PetDirectory {
     /** 一次扫描的结果：成功加载的宠物与失败信息。 */
@@ -37,25 +38,43 @@ public final class PetDirectory {
         return directory;
     }
 
-    /** 加载 {@code pets/} 下所有 jar；单个 jar 失败不会影响其它宠物。 */
+    /** 加载内置宠物以及 {@code pets/} 下所有 jar；单个来源失败不会影响其它宠物。 */
     public LoadReport loadAll() {
         List<LoadedPet> pets = new ArrayList<>();
         List<String> errors = new ArrayList<>();
+        Map<String, LoadedPet> byId = new HashMap<>();
+
+        // 内置宠物优先：旧版本放在 pets/ 下的同名示例 jar 会被忽略。
+        try {
+            for (LoadedPet builtin : BuiltinPets.loadAll()) {
+                LoadedPet previous = byId.putIfAbsent(builtin.id(), builtin);
+                if (previous != null) {
+                    builtin.close();
+                } else {
+                    pets.add(builtin);
+                }
+            }
+        } catch (PetLoadException e) {
+            errors.add(e.getMessage());
+        }
+
         List<Path> jars;
         try {
             jars = listJars();
         } catch (IOException e) {
             errors.add("无法扫描宠物目录：" + e.getMessage());
-            return new LoadReport(List.of(), errors);
+            return new LoadReport(List.copyOf(pets), List.copyOf(errors));
         }
-        Map<String, LoadedPet> byId = new HashMap<>();
         for (Path jar : jars) {
             try {
                 LoadedPet loaded = loader.load(jar);
                 LoadedPet previous = byId.putIfAbsent(loaded.id(), loaded);
                 if (previous != null) {
                     loaded.close();
-                    errors.add(jar.getFileName() + "：宠物 id 重复（" + loaded.id() + "）");
+                    // 与内置宠物重名的旧 jar 静默忽略，其它重复仍然是错误。
+                    if (!previous.isBuiltin()) {
+                        errors.add(jar.getFileName() + "：宠物 id 重复（" + loaded.id() + "）");
+                    }
                     continue;
                 }
                 pets.add(loaded);
@@ -93,11 +112,18 @@ public final class PetDirectory {
             throw new IOException("宠物必须是 .jar 文件");
         }
         // 先校验源文件，避免把损坏的 jar 复制进来。
-        try (@SuppressWarnings("unused")
-        LoadedPet ignored = loader.load(file)) {
-            // 仅校验
+        LoadedPet validated;
+        try {
+            validated = loader.load(file);
         } catch (PetLoadException e) {
             throw new IOException(e.getMessage(), e);
+        }
+        try {
+            if (BuiltinPets.isBuiltinId(validated.id())) {
+                throw new IOException("该宠物与内置宠物 id 重复：" + validated.id());
+            }
+        } finally {
+            validated.close();
         }
         Path target = directory.resolve(file.getFileName().toString());
         if (target.equals(file)) {
@@ -119,8 +145,11 @@ public final class PetDirectory {
         }
     }
 
-    /** 删除宠物 jar。先释放类加载器，避免 Windows 上文件被占用。 */
+    /** 删除宠物 jar。先释放类加载器，避免 Windows 上文件被占用。内置宠物不可删除。 */
     public void delete(LoadedPet pet) throws IOException {
+        if (pet.isBuiltin()) {
+            throw new IOException("内置宠物不能删除");
+        }
         Path jar = pet.jar();
         if (jar == null) {
             throw new IOException("宠物没有对应的 jar 文件");

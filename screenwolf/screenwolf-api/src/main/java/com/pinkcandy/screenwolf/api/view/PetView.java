@@ -30,6 +30,16 @@ public interface PetView {
     /** 把宠物窗口左上角移动到屏幕坐标。 */
     void moveTo(double screenX, double screenY);
 
+    /**
+     * 宠物当前所在屏幕的工作区。
+     *
+     * <p>默认返回 {@link ScreenArea#EMPTY}，桌面宠物需要屏幕边界时先判断
+     * {@link ScreenArea#isEmpty()}。桌宠可以据此实现散步、贴边和抛掷。</p>
+     */
+    default ScreenArea workArea() {
+        return ScreenArea.EMPTY;
+    }
+
     /** 设置窗口是否始终置顶。 */
     void setAlwaysOnTop(boolean value);
 

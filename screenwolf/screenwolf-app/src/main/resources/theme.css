@@ -69,6 +69,12 @@
     -fx-text-fill: #1650C2;
 }
 
+/* 宠物说明文字：选中列表行时也保持深色，避免被选中态文字色刷白。 */
+.pet-description {
+    -fx-font-size: 16px;
+    -fx-text-fill: #394254;
+}
+
 .pet-toggle {
     -fx-font-size: 16px;
     -fx-text-fill: #183E8B;
@@ -310,6 +316,22 @@
 
 .pet-list .list-cell:filled:selected .pet-row {
     -fx-background-color: rgba(23, 92, 230, 0.10);
+}
+
+/* 选中行不改变行内文字颜色，保证宠物名称、说明等始终清晰可读。 */
+.pet-list .list-cell:filled:selected .pet-name,
+.pet-list .list-cell:filled:selected .pet-meta,
+.pet-list .list-cell:filled:selected .pet-description,
+.pet-list .list-cell:filled:selected .pet-toggle {
+    -fx-text-fill: #1A1A1A;
+}
+
+.pet-list .list-cell:filled:selected .pet-meta {
+    -fx-text-fill: #1650C2;
+}
+
+.pet-list .list-cell:filled:selected .pet-description {
+    -fx-text-fill: #394254;
 }
 
 .pet-row {

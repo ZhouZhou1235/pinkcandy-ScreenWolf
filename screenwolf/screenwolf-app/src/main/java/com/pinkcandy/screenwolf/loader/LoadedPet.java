@@ -9,10 +9,11 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * 一只已经加载好的宠物 jar：元数据、入口类、类加载器和帧数据。
+ * 一只已经加载好的宠物：元数据、入口类、类加载器和帧数据。
  *
- * <p>帧数据在加载时就从 jar 读入内存，因此 jar 文件之后被移动或删除也不影响运行。
- * 关闭 {@link #close()} 会释放类加载器与 jar 句柄。</p>
+ * <p>来源可以是独立宠物 jar，也可以是随主程序发布的内置资源。帧数据在加载时
+ * 就从来源读入内存，因此 jar 文件之后被移动或删除也不影响运行。关闭
+ * {@link #close()} 会释放类加载器与 jar 句柄。</p>
  */
 public final class LoadedPet implements AutoCloseable {
     private final PetDescriptor descriptor;
@@ -23,6 +24,7 @@ public final class LoadedPet implements AutoCloseable {
     private final Properties properties;
     private final int frameWidth;
     private final int frameHeight;
+    private final boolean builtin;
 
     LoadedPet(
         PetDescriptor descriptor,
@@ -32,7 +34,8 @@ public final class LoadedPet implements AutoCloseable {
         byte[] icon,
         Properties properties,
         int frameWidth,
-        int frameHeight
+        int frameHeight,
+        boolean builtin
     ) {
         this.descriptor = descriptor;
         this.classLoader = classLoader;
@@ -42,6 +45,7 @@ public final class LoadedPet implements AutoCloseable {
         this.properties = properties;
         this.frameWidth = frameWidth;
         this.frameHeight = frameHeight;
+        this.builtin = builtin;
     }
 
     public PetDescriptor descriptor() {
@@ -58,6 +62,11 @@ public final class LoadedPet implements AutoCloseable {
 
     public java.nio.file.Path jar() {
         return descriptor.source();
+    }
+
+    /** 是否为随主程序发布的内置宠物；内置宠物没有 jar，也不能删除。 */
+    public boolean isBuiltin() {
+        return builtin;
     }
 
     public Class<? extends Pet> petClass() {

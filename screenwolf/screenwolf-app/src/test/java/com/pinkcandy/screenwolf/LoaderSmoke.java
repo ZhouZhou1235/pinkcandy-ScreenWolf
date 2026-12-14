@@ -8,6 +8,7 @@ import com.pinkcandy.screenwolf.api.pet.PetContext;
 import com.pinkcandy.screenwolf.api.pet.PetDescriptor;
 import com.pinkcandy.screenwolf.api.storage.PetStorage;
 import com.pinkcandy.screenwolf.api.view.PetView;
+import com.pinkcandy.screenwolf.api.view.ScreenArea;
 import com.pinkcandy.screenwolf.api.PetApi;
 import com.pinkcandy.screenwolf.loader.LoadedPet;
 import com.pinkcandy.screenwolf.loader.PetDirectory;
@@ -43,17 +44,32 @@ public final class LoaderSmoke {
         PetDirectory.LoadReport report = directory.loadAll();
 
         check(report.errors().isEmpty(), "加载错误应不存在: " + report.errors());
-        check(report.pets().size() == 1, "应加载 1 只宠物，实际 " + report.pets().size());
+        check(report.pets().size() == 2, "应加载 2 只内置宠物，实际 " + report.pets().size());
 
-        LoadedPet loaded = report.pets().get(0);
+        LoadedPet loaded = report.pets().stream()
+            .filter(pet -> "demo_wolf".equals(pet.id()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("缺少内置宠物 demo_wolf"));
+        LoadedPet blue = report.pets().stream()
+            .filter(pet -> "skybluehound".equals(pet.id()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("缺少内置宠物 skybluehound"));
         PetDescriptor descriptor = loaded.descriptor();
+        check(loaded.isBuiltin(), "示例宠物应为内置宠物");
+        check(blue.isBuiltin(), "蓝狗应为内置宠物");
+        check("蓝狗".equals(blue.name()), "蓝狗名称不正确");
+        check(blue.frames("default").size() == 9, "蓝狗 default 应有 9 帧");
+        check(blue.frameWidth() == 64 && blue.frameHeight() == 64, "蓝狗帧尺寸应为 64x64");
+        check(blue.icon().length > 0, "蓝狗应包含图标");
         check(descriptor.id().equals("demo_wolf"), "id 应为 demo_wolf");
         check(descriptor.apiVersion() == 2, "API 版本应为 2");
-        check(descriptor.animations().containsKey("default"), "应包含 default 动画");
-        check(descriptor.animations().containsKey("focus"), "应包含 focus 动画");
-        check(descriptor.animations().containsKey("dizzy"), "应包含 dizzy 动画");
-        check(descriptor.mainClass().contains("WolfPet"), "入口类应为 WolfPet");
+        for (String animation : new String[]{"default", "focus", "dizzy", "press", "touch", "rest", "move"}) {
+            check(descriptor.animations().containsKey(animation), "应包含 " + animation + " 动画");
+        }
+        check(descriptor.mainClass().equals(PetApi.DEFAULT_PET_CLASS), "小灰狼应为纯数据宠物");
+        check(blue.descriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
         check(loaded.frameWidth() == 64 && loaded.frameHeight() == 64, "帧尺寸应为 64x64");
+        check(loaded.frames("default").size() == 9, "小灰狼 default 应有 9 帧");
         check(loaded.icon().length > 0, "应包含图标");
 
         Pet pet = loaded.newInstance();
@@ -64,11 +80,7 @@ public final class LoaderSmoke {
         FakeContext context = new FakeContext(descriptor, view, input, storage, config);
 
         pet.onLoad(context);
-        check(
-            "focus".equals(view.currentAnimation()) || "default".equals(view.currentAnimation()),
-            "加载后应播放开场 focus 或 default，实际 " + view.currentAnimation()
-        );
-
+        check("default".equals(view.currentAnimation()), "纯数据宠物加载后应播放 default，实际 " + view.currentAnimation());
         // 1. 指向待机 + 水平翻转
         input.now = 2_000_000_000L;
         pet.onTick(16_000_000L);
@@ -99,22 +111,30 @@ public final class LoaderSmoke {
         pet.onTick(16_000_000L);
         check(!"dizzy".equals(view.currentAnimation()), "眩晕结束后应恢复");
 
-        // 4. 键盘计数 -> 自定义反应（每 100 次播放 special）
-        input.keys = 100;
-        pet.onTick(16_000_000L);
-        check("special".equals(view.currentAnimation()), "100 次键盘后应播放 special，实际 " + view.currentAnimation());
-        check(storage.getLong("input.keys", 0) == 100, "键盘计数应写入存档");
-
-        // 5. 滚轮抚摸
+        // 4. 滚轮抚摸
         input.now += 2_000_000_000L;
         pet.onEvent(new PetEvent.Wheel(1));
         check("touch".equals(view.currentAnimation()), "滚轮应播放 touch，实际 " + view.currentAnimation());
 
+        // 6. 双击仍然可用
+        pet.onEvent(new PetEvent.Clicked(PetEvent.Button.PRIMARY, 2, 180, 80));
+
         verifyAssetOnlyPet(loaded);
+        verifyBuiltinNotDeletable(directory, loaded);
         pet.onUnload();
         loaded.close();
 
         System.out.println("PET LOADER SMOKE OK checks=" + checks);
+    }
+
+    /** 内置宠物只能启用/停用，不能从宠物目录删除。 */
+    private static void verifyBuiltinNotDeletable(PetDirectory directory, LoadedPet builtin) {
+        try {
+            directory.delete(builtin);
+            throw new AssertionError("内置宠物不应允许删除");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("内置宠物"), "删除内置宠物的错误信息应说明原因");
+        }
     }
 
     /** 验证没有入口类的纯数据宠物：自动使用 BasicPet。 */
@@ -252,6 +272,11 @@ public final class LoaderSmoke {
         @Override
         public double height() {
             return height;
+        }
+
+        @Override
+        public ScreenArea workArea() {
+            return new ScreenArea(0, 0, 1920, 1080);
         }
     }
 

@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * @param defaultScale    建议的初始像素缩放倍数
  * @param defaultAnimation 默认/待机动画名
  * @param animations      动画表，按声明顺序
- * @param source          宠物 jar 路径，可能为 {@code null}
+ * @param source          宠物 jar 路径；内置宠物为 {@code null}
  */
 public record PetDescriptor(
     int apiVersion,

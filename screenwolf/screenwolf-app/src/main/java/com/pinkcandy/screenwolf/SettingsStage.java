@@ -171,19 +171,17 @@ final class SettingsStage {
         HBox actions = new HBox(10, Ui.meta("修改后立即生效"), Ui.spacer(), cancel, save);
         actions.setAlignment(Pos.CENTER_LEFT);
 
-        // 上下弹性空白让整组设置内容在窗口内垂直居中，窗口变小/变大时自动收缩或扩展。
+        // 与宠物页保持一致：标题置于上部，操作栏置于下部，中间设置项填满剩余空间。
         VBox content = new VBox(
             18,
-            Ui.vspacer(),
             Ui.header("gear", "设置"),
             settings,
-            actions,
-            Ui.vspacer()
+            Ui.vspacer(),
+            actions
         );
-        content.setPadding(new Insets(26));
+        content.setPadding(new Insets(24));
         content.setMaxWidth(Ui.PANEL_WIDTH);
         content.setMaxHeight(Double.MAX_VALUE);
-        content.setAlignment(Pos.CENTER);
 
         return Ui.page(content);
     }
