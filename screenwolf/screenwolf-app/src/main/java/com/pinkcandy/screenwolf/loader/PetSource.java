@@ -7,41 +7,67 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * 宠物资源来源：独立宠物 jar，或随程序发布的内置宠物资源。
+ * 宠物资源来源
  *
- * <p>解析逻辑由 {@link PetLoader} 共用，来源只负责提供元数据、动画清单、
- * 读取文件以及创建宠物类加载器。</p>
+ * 资源可能来自独立宠物 jar，也可能来自随程序发布的内置 classpath 资源。
+ *
+ * <p>来源只负责提供元数据、动画清单、资源读取与宠物类加载器，pet.properties 的校验与帧解析
+ * 统一由 PetLoader 完成。</p>
  */
 interface PetSource extends AutoCloseable {
-    /** 出现在错误信息中的名称。 */
+    /**
+     * 获取来源名称
+     * 返回用于错误信息的名称，jar 来源为 jar 文件名
+     */
     String name();
 
-    /** {@code pet.properties} 没有声明 id 时使用的默认 id。 */
+    /**
+     * 获取默认 id
+     * pet.properties 未声明 id 时使用的兜底值，取来源文件名或目录名
+     */
     String defaultId();
 
-    /** 读取 {@code pet.properties}；不存在时返回 {@code null}。 */
+    /**
+     * 读取配置
+     * 读取根目录下的 pet.properties，资源不存在时返回 null
+     */
     Properties properties() throws IOException;
 
     /**
-     * 列出动画目录下的帧文件。
-     *
-     * @param root 动画根目录，例如 {@code assets/animations/}
-     * @return 动画名 -> 按路径排列的帧文件（路径可直接传给 {@link #read(String)}）
+     * 列出动画帧
+     * 列出动画根目录下的帧文件并返回动画名到帧路径的映射，路径可直接传给 read；根目录散图以文件名作
+     * 动画名，子目录图片以子目录名归组
      */
     Map<String, List<String>> animationEntries(String root) throws IOException;
 
-    /** 读取一个资源；不存在时返回 {@code null}。 */
+    /**
+     * 读取资源
+     * 读取指定条目，条目不存在时返回 null
+     */
     byte[] read(String entry) throws IOException;
 
-    /** 创建加载宠物入口类的类加载器。 */
+    /**
+     * 创建类加载器
+     * 创建加载宠物入口类的类加载器，由调用方负责关闭
+     */
     PetClassLoader newClassLoader();
 
-    /** 宠物来源文件；内置宠物返回 {@code null}。 */
+    /**
+     * 获取来源路径
+     * 返回来源文件路径，内置宠物没有独立文件时返回 null
+     */
     Path path();
 
-    /** 是否为程序内置宠物。 */
+    /**
+     * 判断内置宠物
+     * 是否为随程序发布的内置宠物
+     */
     boolean builtin();
 
+    /**
+     * 释放资源
+     * 释放来源持有的文件句柄，内置宠物无资源需要释放
+     */
     @Override
     void close() throws IOException;
 }

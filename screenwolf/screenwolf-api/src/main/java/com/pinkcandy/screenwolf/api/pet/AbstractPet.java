@@ -18,85 +18,108 @@ import java.util.Objects;
 import java.util.Random;
 
 /**
- * 桌宠基类：内置了常见互动，宠物作者只需要继承并重写少量方法。
+ * 桌宠基类
  *
- * <h2>内置互动</h2>
+ * 统一处理加载、心跳、事件分发与卸载的完整生命周期
+ * <p>子类只需覆盖感兴趣的回调，即可获得以下内置能力：
  * <ul>
- *   <li><b>指向待机</b>：鼠标进入播放 {@code focus}，离开回到 {@code default}。</li>
- *   <li><b>水平翻转</b>：精灵始终面向鼠标（可通过配置关闭）。</li>
- *   <li><b>拖拽</b>：按住左键拖动窗口，播放 {@code drag}。</li>
- *   <li><b>快速摇晃</b>：拖动或鼠标在宠物上方快速左右甩动，播放 {@code dizzy}。</li>
- *   <li><b>点击/滚轮</b>：播放 {@code touch}。</li>
- *   <li><b>键鼠计数</b>：本类每帧轮询全局输入，并回调 {@link #onKeyActivity} /
- *       {@link #onMouseActivity}；也可用 {@link #keyPressCount()} 直接读取。</li>
- *   <li><b>长时间无操作</b>：播放 {@code rest}。</li>
+ * <li>动画状态机：空闲、悬停、拖拽、眩晕、触摸、行走与休息状态的自动切换</li>
+ * <li>指针互动：按住主键拖拽窗口、长按与双击识别、快速摇晃触发眩晕</li>
+ * <li>自动运动：定时行走、跟随指针与躲避指针，移动范围始终限制在屏幕工作区内</li>
+ * <li>计时工具：after、every、cancel 与 cooldown 等轻量定时能力，全部由心跳驱动，无需额外线程</li>
+ * <li>环境感知：时间段切换、屏幕区域变化以及用户空闲与回归的通知</li>
  * </ul>
- *
- * <h2>通用能力</h2>
- * <ul>
- *   <li><b>表达</b>：{@link #say}、{@link #sayRandom}、{@link #playOnce(String, long, Runnable)}、
- *       {@link #playSequence(String...)}。</li>
- *   <li><b>运动</b>：{@link #walkTo}、{@link #followPointer}、{@link #avoidPointer}、
- *       {@link #snapToEdge}。</li>
- *   <li><b>感知</b>：{@link #screen}、{@link #localX}、{@link #hitArea}、
- *       {@link #timePeriod}、{@link #onIdle}。</li>
- *   <li><b>计时</b>：{@link #after}、{@link #every}、{@link #cooldown}、
- *       {@link #randomInt}、{@link #chance}、{@link #pick}。</li>
- * </ul>
- *
- * <h2>扩展方式</h2>
- * <ol>
- *   <li>重写 {@link #animationIdle()} 等动画名方法，改用自己的动画。</li>
- *   <li>重写 {@link #onPointerEntered}、{@link #onShaken} 等事件方法，先调用
- *       {@code super.xxx(...)} 保留默认行为，再追加自己的逻辑。</li>
- *   <li>重写 {@link #desiredAnimation(long)} 完全接管状态机。</li>
- *   <li>直接使用 {@code context().view()} 播放任意动画、移动窗口。</li>
- * </ol>
- *
- * <p>生命周期方法 {@link #onLoad}、{@link #onTick}、{@link #onEvent}、
- * {@link #onUnload} 是 final 的，扩展请使用对应的 {@code onXxx} 钩子。</p>
+ * <p>生命周期方法 onLoad、onTick、onEvent、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子
  */
 public abstract class AbstractPet implements Pet {
-    /** 一天的时段，供时间相关玩法使用。 */
+    /**
+     * 一天中的时段
+     *
+     * 按本地系统时间的小时数划分
+     */
     public enum TimePeriod {
+        // 上午，六点到十二点
         MORNING,
+        // 下午，十二点到十八点
         DAY,
+        // 傍晚，十八点到二十二点
         EVENING,
+        // 夜晚，二十二点以后
         NIGHT,
+        // 深夜，零点到六点
         LATE_NIGHT
     }
 
-    /** 屏幕边缘，供贴边玩法使用。 */
+    /**
+     * 屏幕边缘
+     *
+     * 工作区的四条边缘，供贴边逻辑使用
+     */
     public enum ScreenEdge {
+        // 左边缘
         LEFT,
+        // 右边缘
         RIGHT,
+        // 上边缘
         TOP,
+        // 下边缘
         BOTTOM
     }
 
-    /** {@link #after(long, Runnable)} / {@link #every(long, Runnable)} 的取消句柄。 */
+    /**
+     * 定时任务句柄
+     *
+     * 可在定时任务触发前取消它
+     */
     public static final class TimerHandle {
+        // 是否已被取消
         private boolean cancelled;
 
+        /**
+         * 创建实例
+         * 句柄只由内部定时任务持有，外部无法直接实例化
+         */
         private TimerHandle() {
         }
 
+        /**
+         * 取消任务
+         * 取消该句柄对应的定时任务，之后不会再触发
+         */
         public void cancel() {
             cancelled = true;
         }
 
+        /**
+         * 判断是否取消
+         * 该句柄对应的任务是否已被取消
+         */
         public boolean isCancelled() {
             return cancelled;
         }
     }
 
+    /**
+     * 定时任务
+     *
+     * 内部的任务描述，重复间隔为零表示只执行一次
+     */
     private static final class TimerTask {
+        // 对应的取消句柄
         private final TimerHandle handle = new TimerHandle();
+        // 到期时执行的动作
         private final Runnable action;
+        // 重复间隔，零表示一次性任务
         private final long intervalNanos;
+        // 下一次触发的纳秒时间戳
         private long nextNanos;
+        // 一次性任务是否已经执行过
         private boolean fired;
 
+        /**
+         * 创建实例
+         * 接收动作、首次触发时间与重复间隔，并生成对应的取消句柄
+         */
         private TimerTask(Runnable action, long nextNanos, long intervalNanos) {
             this.action = action;
             this.nextNanos = nextNanos;
@@ -104,64 +127,114 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
+    // 宠物上下文，加载时写入，卸载后清空
     private PetContext context;
+    // 拖拽时的抖动检测器，命中后触发眩晕
     private ShakeDetector dragShake;
+    // 悬停时的抖动检测器，灵敏度高于拖拽检测器
     private ShakeDetector hoverShake;
 
+    // 指针是否位于宠物窗口内
     private boolean pointerInside;
+    // 主键是否处于按下状态
     private boolean pressed;
+    // 是否正在拖拽窗口
     private boolean dragging;
+    // 按下点相对窗口左上角的水平偏移，拖拽时用来保持抓取位置
     private double grabOffsetX;
+    // 按下点相对窗口左上角的垂直偏移
     private double grabOffsetY;
 
+    // 眩晕状态的结束时刻，纳秒时间戳
     private long dizzyUntilNanos;
+    // 触摸反应的结束时刻，纳秒时间戳
     private long touchUntilNanos;
+    // 一次性动画的结束时刻，纳秒时间戳
     private long oneShotUntilNanos;
+    // 正在播放的一次性动画名，为空表示没有一次性动画
     private String oneShotAnimation;
 
+    // 上一次自动转向的纳秒时间戳，用于限制转向频率
     private long lastFacingNanos;
+    // 上一帧的全局按键累计数，-1 表示尚未采样
     private long lastKeyCount = -1;
+    // 上一帧的全局鼠标按键累计数，-1 表示尚未采样
     private long lastMouseCount = -1;
 
+    // 是否启用自动朝向指针，来自 behavior.facePointer 配置
     private boolean facePointerEnabled;
+    // 用户无操作多久后进入休息动画，单位纳秒
     private long restAfterNanos;
+    // 眩晕持续时间，单位纳秒
     private long dizzyNanos;
+    // 触摸动画持续时间，单位纳秒
     private long touchNanos;
+    // 自动转向的最小间隔，单位纳秒
     private long facingIntervalNanos;
 
+    // 随机数源，供随机取数与概率判断使用
     private final Random random = new Random();
+    // 当前存活的定时任务
     private final List<TimerTask> timers = new ArrayList<>();
+    // 冷却表，键为自定义名称，值为可再次使用的纳秒时间戳
     private final Map<String, Long> cooldowns = new HashMap<>();
+    // 一次性动画结束后的回调，可为空
     private Runnable oneShotFinished;
 
+    // 长按判定阈值，单位毫秒
     private long longPressMillis;
+    // 本次按下的起始时刻，零表示当前没有按下
     private long pressStartNanos;
+    // 按下点的屏幕横坐标，用于判断是否发生移动
     private double pressStartX;
+    // 按下点的屏幕纵坐标
     private double pressStartY;
+    // 本次按下后指针是否移动超过阈值，移动过则不算长按
     private boolean pressMoved;
+    // 是否屏蔽紧接着的一次点击，长按与拖拽后置位
     private boolean suppressNextClick;
+    // 最近一次交互的纳秒时间戳，任何事件都会刷新
     private long lastInteractionNanos;
+    // 空闲多久后触发 onIdle，单位毫秒，Long.MAX_VALUE 表示永不触发
     private long idleNotifyMillis;
+    // 是否已经通知过空闲，避免重复回调
     private boolean idleNotified;
+    // 上一次检查环境的纳秒时间戳，用于把检查限制为每秒一次
     private long lastEnvironmentNanos;
+    // 上一次记录的时间段
     private TimePeriod lastTimePeriod;
+    // 最近一次取得的屏幕工作区，避免频繁查询
     private ScreenArea cachedScreen = ScreenArea.EMPTY;
 
+    // 是否正在执行定时行走
     private boolean moving;
+    // 本次行走的起始时刻
     private long moveStartNanos;
+    // 本次行走的总时长，单位纳秒
     private long moveDurationNanos;
+    // 行走起点的横坐标
     private double moveStartX;
+    // 行走起点的纵坐标
     private double moveStartY;
+    // 行走终点的横坐标
     private double moveTargetX;
+    // 行走终点的纵坐标
     private double moveTargetY;
+    // 是否处于跟随指针模式
     private boolean following;
+    // 跟随指针时保持的距离
     private double followDistance;
+    // 跟随指针的移动速度，单位像素每秒
     private double followSpeed;
+    // 是否处于躲避指针模式
     private boolean avoiding;
+    // 触发躲避的距离阈值
     private double avoidDistance;
 
-    // === 生命周期 ============================================================
-
+    /**
+     * 加载宠物
+     * 初始化全部行为参数并建立上下文，重复加载会抛出异常；结束时依次调用 onInit 与 onReady 并刷新动画
+     */
     @Override
     public final void onLoad(PetContext context) {
         if (this.context != null) {
@@ -195,6 +268,10 @@ public abstract class AbstractPet implements Pet {
         updateAnimation(context.input().nowNanos());
     }
 
+    /**
+     * 每帧心跳
+     * 依次驱动输入轮询、自动转向、移动、定时器、环境检查与动画刷新，最后交给 onTickPet
+     */
     @Override
     public final void onTick(long deltaNanos) {
         long now = context.input().nowNanos();
@@ -207,6 +284,10 @@ public abstract class AbstractPet implements Pet {
         onTickPet(deltaNanos);
     }
 
+    /**
+     * 事件分发
+     * 统一刷新交互时间，再按事件类型调用对应回调，最后调用 onAnyEvent
+     */
     @Override
     public final void onEvent(PetEvent event) {
         lastInteractionNanos = context.input().nowNanos();
@@ -227,6 +308,10 @@ public abstract class AbstractPet implements Pet {
         onAnyEvent(event);
     }
 
+    /**
+     * 卸载宠物
+     * 先调用 onUnloadPet，再清理定时任务与冷却表并解除上下文引用
+     */
     @Override
     public final void onUnload() {
         try {
@@ -238,48 +323,71 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    // === 扩展钩子 ============================================================
-
-    /** 上下文就绪后、默认行为启用前调用。 */
+    /**
+     * 初始化
+     * 在上下文与行为参数就绪后、首次 onReady 之前调用
+     */
     protected void onInit() {
     }
 
-    /** 所有内置初始化完成后调用，适合播放开场动画。 */
+    /**
+     * 响应就绪
+     * 在 onInit 之后、首次动画刷新之前调用，适合播放开场动画
+     */
     protected void onReady() {
     }
 
-    /** 每帧在默认逻辑之后调用。 */
+    /**
+     * 每帧回调
+     * 在每帧末尾调用，参数为距上一帧的纳秒间隔
+     */
     protected void onTickPet(long deltaNanos) {
     }
 
-    /** 每个事件都会在具体处理器之后调用，适合做日志或自定义事件处理。 */
+    /**
+     * 处理任意事件
+     * 任意事件分发结束后调用，可用于统一统计或响应
+     */
     protected void onAnyEvent(PetEvent event) {
     }
 
-    /** 收到 {@link PetEvent.Custom} 时调用。 */
+    /**
+     * 处理自定义事件
+     * 事件携带名称与载荷，由外部主动投递
+     */
     protected void onCustomEvent(PetEvent.Custom event) {
     }
 
-    /** 卸载前调用，适合保存数据。 */
+    /**
+     * 处理卸载前
+     * 在定时器与上下文清理之前执行，适合保存状态
+     */
     protected void onUnloadPet() {
     }
 
-    // === 事件处理（可重写） ==================================================
-
-    /** 鼠标进入：进入待机（focus）状态并朝向鼠标。 */
+    /**
+     * 处理指针进入
+     * 标记悬停、朝向指针并切换到悬停动画
+     */
     protected void onPointerEntered(PetEvent.PointerEntered event) {
         pointerInside = true;
         faceTo(event.x());
         play(animationFocus());
     }
 
-    /** 鼠标离开：回到 idle/rest。 */
+    /**
+     * 处理指针离开
+     * 清除悬停标记并立即刷新动画
+     */
     protected void onPointerExited(PetEvent.PointerExited event) {
         pointerInside = false;
         updateAnimation(context.input().nowNanos());
     }
 
-    /** 鼠标在宠物上移动：朝向鼠标，并检测「快速左右甩动」。 */
+    /**
+     * 处理指针移动
+     * 未处于拖拽时转向，并检测悬停抖动以触发眩晕
+     */
     protected void onPointerMoved(PetEvent.PointerMoved event) {
         if (!dragging) {
             faceTo(event.x());
@@ -289,7 +397,10 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    /** 左键按下：开始拖拽，记录抓取偏移。 */
+    /**
+     * 处理主键按下
+     * 进入准备拖拽状态，记录抓取偏移与长按判定所需的起点，并停止自动移动
+     */
     protected void onPressed(PetEvent.Pressed event) {
         if (event.button() != PetEvent.Button.PRIMARY) {
             return;
@@ -309,7 +420,10 @@ public abstract class AbstractPet implements Pet {
         play(animationDrag());
     }
 
-    /** 左键松开：结束拖拽；短按未移动会触发 {@link #onLongPress}。 */
+    /**
+     * 处理主键抬起
+     * 结算长按与拖拽，发生长按或移动过都会屏蔽随后的点击
+     */
     protected void onReleased(PetEvent.Released event) {
         if (event.button() != PetEvent.Button.PRIMARY) {
             return;
@@ -330,7 +444,10 @@ public abstract class AbstractPet implements Pet {
         updateAnimation(now);
     }
 
-    /** 拖拽中：窗口跟随鼠标，并检测摇晃。 */
+    /**
+     * 处理拖拽
+     * 跟随指针移动窗口，位移超过五像素后记为拖拽，同时检测拖拽抖动
+     */
     protected void onDragged(PetEvent.Dragged event) {
         if (!pressed) {
             return;
@@ -344,12 +461,18 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    /** 滚轮：抚摸一下。 */
+    /**
+     * 处理滚轮滚动
+     * 播放一次触摸反应
+     */
     protected void onWheel(PetEvent.Wheel event) {
         touch();
     }
 
-    /** 点击：抚摸一下；双击额外触发 {@link #onDoubleClick}，单击可触发区域回调。 */
+    /**
+     * 处理点击
+     * 先消费被屏蔽的点击，再区分双击与命中区域的单击
+     */
     protected void onClicked(PetEvent.Clicked event) {
         if (event.button() == PetEvent.Button.PRIMARY && consumeSuppressedClick()) {
             return;
@@ -364,102 +487,151 @@ public abstract class AbstractPet implements Pet {
         onHitArea(hitArea(localX, localY), event, localX, localY);
     }
 
-    /** 双击钩子，默认不做任何事。 */
+    /**
+     * 处理双击
+     * 仅在点击计数达到两次时触发
+     */
     protected void onDoubleClick(PetEvent.Clicked event) {
     }
 
-    /** 左键按下后、拖拽动画播放前调用。 */
+    /**
+     * 处理拖拽开始
+     * 在主键按下时立即调用
+     */
     protected void onDragStarted(PetEvent.Pressed event) {
     }
 
-    /** 左键松开后调用。 */
+    /**
+     * 处理拖拽结束
+     * 在主键抬起时调用，无论是否真正移动过
+     */
     protected void onDragEnded(PetEvent.Released event) {
     }
 
     /**
-     * 按住不动超过 {@code behavior.longPressSeconds} 时调用。
-     *
-     * <p>默认播放一次抚摸动画；触发后本次点击不会再走 {@link #onClicked}。</p>
+     * 处理长按
+     * 参数为按住的毫秒数，默认只播放触摸反应
      */
     protected void onLongPress(PetEvent.Released event, long heldMillis) {
         touch();
     }
 
     /**
-     * 单击命中区域回调。{@link #hitArea(double, double)} 默认返回 {@code "body"}，
-     * 需要自定义区域的宠物可以重写两者。
+     * 处理命中区域
+     * 区域名由 hitArea 给出，局部坐标以窗口左上角为原点
      */
     protected void onHitArea(String area, PetEvent.Clicked event, double localX, double localY) {
     }
 
-    /** 宠物所在屏幕工作区发生变化。 */
+    /**
+     * 处理屏幕区域变化
+     * 参数 previous 为变化前的工作区
+     */
     protected void onScreenChanged(ScreenArea previous, ScreenArea current) {
     }
 
-    /** 时段变化（早/午/晚/夜/深夜）。 */
+    /**
+     * 处理时段变化
+     * 例如从白天进入夜晚
+     */
     protected void onTimePeriodChanged(TimePeriod period) {
     }
 
-    /** 用户持续无输入达到配置阈值。 */
+    /**
+     * 处理用户空闲
+     * 空闲达到配置阈值时回调一次，参数为已空闲的毫秒数
+     */
     protected void onIdle(long idleMillis) {
     }
 
-    /** 用户从空闲状态回来。 */
+    /**
+     * 处理用户回归
+     * 用户从空闲状态恢复操作时调用，与 onIdle 成对出现
+     */
     protected void onUserReturned() {
     }
 
-    /** 摇晃：默认进入眩晕。 */
+    /**
+     * 处理摇晃
+     * 检测到快速摇晃时调用，默认让宠物进入眩晕
+     */
     protected void onShaken(PetEvent.Shaken event) {
         enterDizzy();
     }
 
-    /** 全局键盘按下计数变化。 */
+    /**
+     * 处理按键活动
+     * 参数为全局按键的累计次数与本次增量
+     */
     protected void onKeyActivity(PetEvent.KeyActivity event) {
     }
 
-    /** 全局鼠标按下计数变化。 */
+    /**
+     * 处理鼠标活动
+     * 参数为全局鼠标按键的累计次数与本次增量
+     */
     protected void onMouseActivity(PetEvent.MouseActivity event) {
     }
 
-    // === 内置方法（可调用 / 可重写） =========================================
-
-    /** 待机动画名。 */
+    /**
+     * 读取空闲动画名
+     * 取自 animation.idle 配置，缺省为 default
+     */
     protected String animationIdle() {
         return config().get("animation.idle", "default");
     }
 
-    /** 指向动画名。 */
+    /**
+     * 读取悬停动画名
+     * 取自 animation.focus 配置，缺省为 focus
+     */
     protected String animationFocus() {
         return config().get("animation.focus", "focus");
     }
 
-    /** 拖拽动画名；不存在时依次回退到 press、move、default。 */
+    /**
+     * 读取拖拽动画名
+     * 取自 animation.drag 配置，缺省时依次回退到 press、move、default
+     */
     protected String animationDrag() {
         return firstAvailable(config().get("animation.drag", "drag"), "press", "move", "default");
     }
 
-    /** 眩晕动画名；不存在时回退。 */
+    /**
+     * 读取眩晕动画名
+     * 取自 animation.dizzy 配置，缺省时依次回退到 special、sad、default
+     */
     protected String animationDizzy() {
         return firstAvailable(config().get("animation.dizzy", "dizzy"), "special", "sad", "default");
     }
 
-    /** 抚摸动画名。 */
+    /**
+     * 读取触摸动画名
+     * 取自 animation.touch 配置，缺省时依次回退到 focus、default
+     */
     protected String animationTouch() {
         return firstAvailable(config().get("animation.touch", "touch"), "focus", "default");
     }
 
-    /** 休息动画名。 */
+    /**
+     * 读取休息动画名
+     * 取自 animation.rest 配置，缺省时回退到 default
+     */
     protected String animationRest() {
         return firstAvailable(config().get("animation.rest", "rest"), "default");
     }
 
-    /** 行走动画名；不存在时回退到 move、press、default。 */
+    /**
+     * 读取行走动画名
+     * 取自 animation.walk 配置，缺省时依次回退到 move、press、default
+     */
     protected String animationWalk() {
         return firstAvailable(config().get("animation.walk", "walk"), "move", "press", "default");
     }
 
     /**
-     * 当前应该播放的动画。重写它可以完全接管状态机。
+     * 推导目标动画
+     * 按优先级选择当前应播放的动画：一次性动画、眩晕、拖拽、触摸、行走、悬停、休息，最后回落到空闲
      */
     protected String desiredAnimation(long nowNanos) {
         if (oneShotAnimation != null && nowNanos < oneShotUntilNanos) {
@@ -486,7 +658,10 @@ public abstract class AbstractPet implements Pet {
         return animationIdle();
     }
 
-    /** 播放动画（循环）。动画不存在时自动回退到默认动画。 */
+    /**
+     * 播放动画
+     * 名称为空或资源不存在时自动回退，与当前动画相同则跳过
+     */
     protected void play(String animation) {
         String resolved = resolveAnimationName(animation);
         if (resolved == null) {
@@ -497,12 +672,18 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    /** 临时播放一个动画，{@code millis} 后回到状态机。 */
+    /**
+     * 播放一次性动画
+     * 按时长播放一次，结束后回到状态机推导的动画，不执行回调
+     */
     protected void playOnce(String animation, long millis) {
         playOnce(animation, millis, null);
     }
 
-    /** 临时播放一个动画，结束后执行 {@code onFinished}。 */
+    /**
+     * 播放一次性动画并回调
+     * 按时长播放一次，结束后执行回调，可用于串联动画序列
+     */
     protected void playOnce(String animation, long millis, Runnable onFinished) {
         String resolved = resolveAnimationName(animation);
         if (resolved == null) {
@@ -514,12 +695,18 @@ public abstract class AbstractPet implements Pet {
         play(resolved);
     }
 
-    /** 依次播放一组动画；每段默认 1 秒。 */
+    /**
+     * 依次播放动画
+     * 每段默认持续一秒
+     */
     protected final void playSequence(String... animations) {
         playSequence(1000L, animations);
     }
 
-    /** 依次播放一组动画。 */
+    /**
+     * 依次播放动画并计时
+     * 每段持续指定毫秒数，前一段结束才播放下一段
+     */
     protected final void playSequence(long millisPerAnimation, String... animations) {
         if (animations == null || animations.length == 0) {
             return;
@@ -527,6 +714,10 @@ public abstract class AbstractPet implements Pet {
         playSequenceStep(0, Math.max(1, millisPerAnimation), animations);
     }
 
+    /**
+     * 推进动画序列
+     * 播放第 index 段，并在该段结束后递归处理下一段
+     */
     private void playSequenceStep(int index, long millis, String[] animations) {
         if (index >= animations.length) {
             return;
@@ -534,19 +725,28 @@ public abstract class AbstractPet implements Pet {
         playOnce(animations[index], millis, () -> playSequenceStep(index + 1, millis, animations));
     }
 
-    /** 停止一次性动画，回到当前状态机。 */
+    /**
+     * 停止一次性动画
+     * 清除一次性动画及其回调，并按当前状态恢复
+     */
     protected void stopAnimation() {
         oneShotAnimation = null;
         oneShotFinished = null;
         updateAnimation(context.input().nowNanos());
     }
 
-    /** 当前是否正在播放指定动画。 */
+    /**
+     * 判断动画播放中
+     * 视图当前是否正在播放指定动画
+     */
     protected boolean isPlaying(String animation) {
         return animation != null && animation.equals(view().currentAnimation());
     }
 
-    /** 进入眩晕状态。 */
+    /**
+     * 进入眩晕
+     * 设置眩晕结束时刻并立即切换动画，已在眩晕中则忽略
+     */
     protected void enterDizzy() {
         long now = context.input().nowNanos();
         if (now < dizzyUntilNanos) {
@@ -556,56 +756,86 @@ public abstract class AbstractPet implements Pet {
         play(animationDizzy());
     }
 
-    /** 抚摸反应：播放 touch 动画一小段时间。 */
+    /**
+     * 触发触摸反应
+     * 更新结束时刻并播放触摸动画
+     */
     protected void touch() {
         touchUntilNanos = context.input().nowNanos() + touchNanos;
         play(animationTouch());
     }
 
-    /** 让精灵面向给定的屏幕 X 坐标。 */
+    /**
+     * 面向目标
+     * 按目标屏幕横坐标决定朝向，位于窗口左半侧时水平翻转
+     */
     protected void faceTo(double screenX) {
         double centerX = view().x() + view().width() / 2.0;
         view().setFlipX(screenX < centerX);
     }
 
-    /** 让精灵面向鼠标。 */
+    /**
+     * 面向指针
+     * 仅在启用自动朝向时生效，让宠物面向当前指针
+     */
     protected void facePointer() {
         if (facePointerEnabled) {
             faceTo(input().pointerX());
         }
     }
 
-    /** 立即让窗口移动到屏幕坐标。 */
+    /**
+     * 移动窗口
+     * 直接移动到指定屏幕坐标，不做边界约束
+     */
     protected void moveTo(double x, double y) {
         view().moveTo(x, y);
     }
 
-    /** 显示消息气泡。 */
+    /**
+     * 显示气泡
+     * 在头顶显示三秒气泡文字
+     */
     protected void showBubble(String text) {
         context.showBubble(text, 3000);
     }
 
-    /** 显示消息气泡。 */
+    /**
+     * 显示气泡指定时长
+     * 在头顶显示指定时长的气泡文字
+     */
     protected void showBubble(String text, long millis) {
         context.showBubble(text, millis);
     }
 
-    /** 写日志。 */
+    /**
+     * 输出日志
+     * 向宠物日志写入一条消息
+     */
     protected void log(String message) {
         context.log(message);
     }
 
-    /** 说一句话（默认 3 秒气泡）。 */
+    /**
+     * 说话
+     * 让宠物说一句话，气泡显示三秒
+     */
     protected void say(String text) {
         showBubble(text, 3000);
     }
 
-    /** 说一句话，指定显示时长。 */
+    /**
+     * 说话指定时长
+     * 让宠物说一句话，并指定气泡显示的毫秒数
+     */
     protected void say(String text, long millis) {
         showBubble(text, millis);
     }
 
-    /** 从若干台词中随机说一句。 */
+    /**
+     * 随机说一句
+     * 从候选台词中随机挑一句显示，候选为空时什么也不做
+     */
     protected void sayRandom(String... lines) {
         String line = pick(lines);
         if (line != null) {
@@ -613,14 +843,18 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    // === 运动 ================================================================
-
-    /** 相对当前位置移动。 */
+    /**
+     * 相对移动
+     * 在当前位置基础上偏移，结果会被约束在屏幕工作区内
+     */
     protected void moveBy(double deltaX, double deltaY) {
         moveToClamped(view().x() + deltaX, view().y() + deltaY);
     }
 
-    /** 在指定时间内平滑移动到屏幕坐标。 */
+    /**
+     * 定时行走
+     * 在指定时长内线性走向目标点，时长不大于零时直接瞬移，终点被约束在屏幕工作区内
+     */
     protected void walkTo(double targetX, double targetY, long durationMillis) {
         ScreenArea area = screen();
         if (!area.isEmpty()) {
@@ -643,21 +877,30 @@ public abstract class AbstractPet implements Pet {
         faceTo(targetX + view().width() / 2.0);
     }
 
-    /** 以指定像素/秒的速度走到屏幕坐标。 */
+    /**
+     * 按速度行走
+     * 以像素每秒为单位走向目标点，内部换算成持续时长后交给定时行走
+     */
     protected void walkTo(double targetX, double targetY, double pixelsPerSecond) {
         double distance = Math.hypot(targetX - view().x(), targetY - view().y());
         double speed = Math.max(1, pixelsPerSecond);
         walkTo(targetX, targetY, (long) Math.max(1, distance / speed * 1000));
     }
 
-    /** 停止行走/跟随/躲避。 */
+    /**
+     * 停止移动
+     * 同时停止定时行走、跟随与躲避
+     */
     protected void stopMoving() {
         moving = false;
         following = false;
         avoiding = false;
     }
 
-    /** 是否正在行走、跟随或躲避。 */
+    /**
+     * 判断是否移动
+     * 跟随与躲避只在尚未到位时才算移动
+     */
     protected boolean isMoving() {
         if (moving) {
             return true;
@@ -670,7 +913,10 @@ public abstract class AbstractPet implements Pet {
             || (avoiding && distance < avoidDistance);
     }
 
-    /** 持续跟随鼠标，保持一定距离。 */
+    /**
+     * 跟随指针
+     * 切换到跟随模式，与指针保持指定距离并按给定速度靠近
+     */
     protected void followPointer(double keepDistance, double pixelsPerSecond) {
         moving = false;
         following = true;
@@ -679,7 +925,10 @@ public abstract class AbstractPet implements Pet {
         followSpeed = Math.max(1, pixelsPerSecond);
     }
 
-    /** 鼠标靠近时躲开。 */
+    /**
+     * 躲避指针
+     * 切换到躲避模式，指针进入指定距离内时向外退让
+     */
     protected void avoidPointer(double distance) {
         moving = false;
         following = false;
@@ -687,23 +936,36 @@ public abstract class AbstractPet implements Pet {
         avoidDistance = Math.max(1, distance);
     }
 
-    /** 面向鼠标。 */
+    /**
+     * 无条件面向指针
+     * 直接面向当前指针，不受自动朝向开关限制
+     */
     protected void faceToPointer() {
         faceTo(input().pointerX());
     }
 
-    /** 宠物中心与鼠标的距离。 */
+    /**
+     * 计算指针距离
+     * 计算宠物中心到指针的距离
+     */
     protected double distanceToPointer() {
         double centerX = view().x() + view().width() / 2.0;
         double centerY = view().y() + view().height() / 2.0;
         return Math.hypot(input().pointerX() - centerX, input().pointerY() - centerY);
     }
 
-    /** 鼠标是否在指定距离内。 */
+    /**
+     * 判断指针靠近
+     * 指针是否在指定距离以内
+     */
     protected boolean isNearPointer(double distance) {
         return distanceToPointer() <= distance;
     }
 
+    /**
+     * 每帧推进移动
+     * 定时行走按时间线性插值，跟随与躲避按速度逐帧逼近，拖拽时暂停
+     */
     private void updateMotion(long now, long deltaNanos) {
         if (dragging) {
             moving = false;
@@ -745,6 +1007,10 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
+    /**
+     * 约束移动
+     * 把窗口移动到屏幕坐标，超出工作区时自动收回
+     */
     private void moveToClamped(double x, double y) {
         ScreenArea area = screen();
         if (!area.isEmpty()) {
@@ -754,9 +1020,10 @@ public abstract class AbstractPet implements Pet {
         view().moveTo(x, y);
     }
 
-    // === 屏幕与坐标 ==========================================================
-
-    /** 当前屏幕工作区（由主程序缓存，最多每秒刷新一次）。 */
+    /**
+     * 获取屏幕区域
+     * 返回当前屏幕工作区，结果会被缓存，变化时由 updateEnvironment 刷新
+     */
     protected final ScreenArea screen() {
         if (cachedScreen.isEmpty()) {
             ScreenArea area = view().workArea();
@@ -765,7 +1032,10 @@ public abstract class AbstractPet implements Pet {
         return cachedScreen;
     }
 
-    /** 宠物是否贴在工作区边缘。 */
+    /**
+     * 判断贴边
+     * 是否贴着屏幕工作区的某条边，容差为两像素
+     */
     protected boolean isOnEdge() {
         ScreenArea area = screen();
         if (area.isEmpty()) {
@@ -781,7 +1051,10 @@ public abstract class AbstractPet implements Pet {
             || bottom >= area.maxY() - 2;
     }
 
-    /** 贴到指定屏幕边缘。 */
+    /**
+     * 贴到屏幕边缘
+     * 把宠物对齐到指定边缘，区域未知或边缘为空时忽略
+     */
     protected void snapToEdge(ScreenEdge edge) {
         ScreenArea area = screen();
         if (area.isEmpty() || edge == null) {
@@ -798,7 +1071,10 @@ public abstract class AbstractPet implements Pet {
         view().moveTo(x, y);
     }
 
-    /** 把宠物限制在当前屏幕工作区内。 */
+    /**
+     * 拉回屏幕内
+     * 把宠物移回屏幕工作区内部
+     */
     protected void clampToScreen() {
         ScreenArea area = screen();
         if (area.isEmpty()) {
@@ -810,34 +1086,50 @@ public abstract class AbstractPet implements Pet {
         );
     }
 
-    /** 屏幕坐标转宠物窗口内坐标。 */
+    /**
+     * 计算局部横坐标
+     * 把屏幕横坐标换算成窗口内的坐标
+     */
     protected double localX(double screenX) {
         return screenX - view().x();
     }
 
+    /**
+     * 计算局部纵坐标
+     * 把屏幕纵坐标换算成窗口内的坐标
+     */
     protected double localY(double screenY) {
         return screenY - view().y();
     }
 
+    /**
+     * 计算指针局部横坐标
+     * 指针位置在窗口内的横坐标
+     */
     protected double pointerLocalX() {
         return localX(input().pointerX());
     }
 
+    /**
+     * 计算指针局部纵坐标
+     * 指针位置在窗口内的纵坐标
+     */
     protected double pointerLocalY() {
         return localY(input().pointerY());
     }
 
     /**
-     * 点击区域判定。默认整个窗口都是 {@code "body"}；
-     * 重写它可以配合 {@link #onHitArea} 实现头部、尾巴等区域。
+     * 判定命中区域
+     * 根据局部坐标判定，默认整只宠物都算 body
      */
     protected String hitArea(double localX, double localY) {
         return "body";
     }
 
-    // === 计时 / 冷却 / 随机 ==================================================
-
-    /** 在指定毫秒后执行一次任务（JavaFX 线程）。 */
+    /**
+     * 延迟执行
+     * 指定毫秒后执行一次任务，返回的句柄可用于提前取消
+     */
     protected final TimerHandle after(long millis, Runnable task) {
         long now = context.input().nowNanos();
         TimerTask timer = new TimerTask(task, now + Math.max(1, millis) * 1_000_000L, 0L);
@@ -845,7 +1137,10 @@ public abstract class AbstractPet implements Pet {
         return timer.handle;
     }
 
-    /** 每隔指定毫秒执行一次任务（JavaFX 线程）。 */
+    /**
+     * 重复执行
+     * 每隔指定毫秒执行一次任务，返回的句柄可用于取消
+     */
     protected final TimerHandle every(long millis, Runnable task) {
         long now = context.input().nowNanos();
         long interval = Math.max(1, millis) * 1_000_000L;
@@ -854,7 +1149,10 @@ public abstract class AbstractPet implements Pet {
         return timer.handle;
     }
 
-    /** 取消一个定时任务。 */
+    /**
+     * 取消定时任务
+     * 用于 after 或 every 返回的句柄，空句柄会被忽略
+     */
     protected final void cancel(TimerHandle handle) {
         if (handle != null) {
             handle.cancel();
@@ -862,9 +1160,8 @@ public abstract class AbstractPet implements Pet {
     }
 
     /**
-     * 尝试使用一个冷却中的能力。
-     *
-     * @return {@code true} 表示仍在冷却；{@code false} 表示可以使用，并立即开始冷却
+     * 判断冷却并计时
+     * 按名称判断，仍在冷却时返回真，冷却结束时重新计时并返回假
      */
     protected final boolean cooldown(String key, long millis) {
         long now = context.input().nowNanos();
@@ -876,12 +1173,19 @@ public abstract class AbstractPet implements Pet {
         return false;
     }
 
-    /** 冷却是否已经结束。 */
+    /**
+     * 判断冷却是否结束
+     * 指定名称的冷却是否已经结束，不会改变状态
+     */
     protected final boolean isReady(String key) {
         Long next = cooldowns.get(key);
         return next == null || context.input().nowNanos() >= next;
     }
 
+    /**
+     * 生成随机整数
+     * 返回 min 到 max 之间的整数，两端都包含，区间非法时直接返回 min
+     */
     protected final int randomInt(int min, int max) {
         if (max <= min) {
             return min;
@@ -889,6 +1193,10 @@ public abstract class AbstractPet implements Pet {
         return min + random.nextInt(max - min + 1);
     }
 
+    /**
+     * 按概率返回真假
+     * 概率不大于零恒为假，不小于一恒为真
+     */
     protected final boolean chance(double probability) {
         if (probability <= 0) {
             return false;
@@ -899,6 +1207,10 @@ public abstract class AbstractPet implements Pet {
         return random.nextDouble() < probability;
     }
 
+    /**
+     * 随机挑选一个值
+     * 空值会被忽略，全部为空时返回空
+     */
     @SafeVarargs
     protected final <T> T pick(T... values) {
         if (values == null || values.length == 0) {
@@ -916,6 +1228,10 @@ public abstract class AbstractPet implements Pet {
         return candidates.get(random.nextInt(candidates.size()));
     }
 
+    /**
+     * 推进定时器
+     * 触发所有到期任务，重复任务顺延到下一周期，一次性任务执行后移除
+     */
     private void updateTimers(long now) {
         List<TimerTask> due = new ArrayList<>();
         for (TimerTask timer : timers) {
@@ -941,8 +1257,10 @@ public abstract class AbstractPet implements Pet {
         timers.removeIf(timer -> timer.handle.cancelled || timer.fired);
     }
 
-    // === 环境 / 时间 =========================================================
-
+    /**
+     * 检查环境
+     * 每秒检查一次屏幕区域、时间段与用户空闲状态，变化时回调
+     */
     private void updateEnvironment(long now) {
         if (now - lastEnvironmentNanos < 1_000_000_000L) {
             return;
@@ -972,7 +1290,10 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
-    /** 当前时段。 */
+    /**
+     * 计算当前时段
+     * 按本地时间的小时数计算
+     */
     protected final TimePeriod timePeriod() {
         int hour = LocalTime.now().getHour();
         if (hour < 6) {
@@ -990,82 +1311,140 @@ public abstract class AbstractPet implements Pet {
         return TimePeriod.NIGHT;
     }
 
-    /** 是否处于夜间（22:00–06:00）。 */
+    /**
+     * 判断夜晚
+     * 当前是否为夜晚或深夜
+     */
     protected final boolean isNight() {
         TimePeriod period = lastTimePeriod == null ? timePeriod() : lastTimePeriod;
         return period == TimePeriod.NIGHT || period == TimePeriod.LATE_NIGHT;
     }
 
-    /** 是否处于深夜（00:00–06:00）。 */
+    /**
+     * 判断深夜
+     * 当前是否处于深夜
+     */
     protected final boolean isLateNight() {
         TimePeriod period = lastTimePeriod == null ? timePeriod() : lastTimePeriod;
         return period == TimePeriod.LATE_NIGHT;
     }
 
+    /**
+     * 获取当前毫秒时间
+     * 返回系统当前时间，单位毫秒
+     */
     protected final long nowMillis() {
         return System.currentTimeMillis();
     }
 
+    /**
+     * 获取今天纪元天数
+     * 返回今天的纪元天数，可用于按天记录或判断跨天
+     */
     protected final long todayEpochDay() {
         return LocalDate.now().toEpochDay();
     }
 
-    // === 只读状态 ============================================================
-
+    /**
+     * 获取上下文
+     * 返回宠物上下文，未加载或已卸载时抛出异常
+     */
     protected final PetContext context() {
         return requireContext();
     }
 
+    /**
+     * 获取视图
+     * 用于播放动画与移动窗口
+     */
     protected final PetView view() {
         return requireContext().view();
     }
 
+    /**
+     * 获取配置
+     * 用于读取行为参数与自定义键值
+     */
     protected final PetConfig config() {
         return requireContext().config();
     }
 
+    /**
+     * 获取存储
+     * 用于保存自定义数据
+     */
     protected final PetStorage storage() {
         return requireContext().storage();
     }
 
+    /**
+     * 获取输入快照
+     * 提供指针位置、空闲时间与时间戳
+     */
     protected final InputSnapshot input() {
         return requireContext().input();
     }
 
+    /**
+     * 获取描述信息
+     * 包含动画表与元数据
+     */
     protected final PetDescriptor descriptor() {
         return requireContext().descriptor();
     }
 
+    /**
+     * 判断指针在内
+     * 指针是否位于宠物窗口内
+     */
     public final boolean isPointerInside() {
         return pointerInside;
     }
 
-    /** 鼠标是否正悬停在宠物上。 */
+    /**
+     * 判断悬停
+     * 是否处于悬停状态，与 isPointerInside 同义
+     */
     public final boolean isHovered() {
         return pointerInside;
     }
 
-    /** 距最近一次交互事件过去了多少毫秒。 */
+    /**
+     * 获取交互间隔毫秒
+     * 距离最近一次交互已经过去的毫秒数
+     */
     public final long lastInteractionMillis() {
         return Math.max(0L, (context.input().nowNanos() - lastInteractionNanos) / 1_000_000L);
     }
 
-    /** 距最近一次交互是否已经超过指定冷却。 */
+    /**
+     * 判断是否可交互
+     * 距最近一次交互是否已超过指定的冷却毫秒数
+     */
     public final boolean canInteract(long cooldownMillis) {
         return lastInteractionMillis() >= Math.max(0, cooldownMillis);
     }
 
-    /** 用户最近一分钟内是否有输入。 */
+    /**
+     * 判断用户活跃
+     * 用户最近一分钟内是否有操作
+     */
     protected final boolean isUserActive() {
         return idleMillis() < 60_000;
     }
 
-    /** 用户是否已经无输入超过指定秒数。 */
+    /**
+     * 判断用户空闲
+     * 用户空闲时间是否已达到指定的秒数
+     */
     protected final boolean isUserIdle(long seconds) {
         return idleMillis() >= Math.max(0, seconds) * 1000L;
     }
 
-    /** 消费一次“长按/拖拽后抑制点击”的标记。 */
+    /**
+     * 消费屏蔽点击标记
+     * 被屏蔽的点击标记命中时返回真并清除标记
+     */
     protected final boolean consumeSuppressedClick() {
         if (suppressNextClick) {
             suppressNextClick = false;
@@ -1074,35 +1453,58 @@ public abstract class AbstractPet implements Pet {
         return false;
     }
 
+    /**
+     * 判断是否拖拽中
+     * 窗口当前是否正在被拖拽
+     */
     public final boolean isDragging() {
         return dragging;
     }
 
+    /**
+     * 判断是否按下
+     * 主键是否仍处于按下状态
+     */
     public final boolean isPressed() {
         return pressed;
     }
 
+    /**
+     * 判断眩晕中
+     * 是否处于眩晕持续时间内，未加载时返回假
+     */
     public final boolean isDizzy() {
         return context != null && context.input().nowNanos() < dizzyUntilNanos;
     }
 
-    /** 程序启动以来的全局键盘按下次数。 */
+    /**
+     * 获取按键累计次数
+     * 读取全局输入的按键累计值
+     */
     public final long keyPressCount() {
         return input().keyPressCount();
     }
 
-    /** 程序启动以来的全局鼠标按下次数。 */
+    /**
+     * 获取鼠标累计次数
+     * 读取全局输入的鼠标按键累计值
+     */
     public final long mousePressCount() {
         return input().mousePressCount();
     }
 
-    /** 距上一次任意输入过去的毫秒数。 */
+    /**
+     * 获取空闲毫秒数
+     * 用户已经空闲的时长，单位毫秒
+     */
     public final long idleMillis() {
         return input().idleMillis();
     }
 
-    // === 内部实现 ============================================================
-
+    /**
+     * 轮询全局输入
+     * 比对按键与鼠标的累计计数，变化时分别派发活动事件，首帧只记录基线
+     */
     private void pollGlobalInput(long now) {
         InputSnapshot input = context.input();
         long keys = input.keyPressCount();
@@ -1124,6 +1526,10 @@ public abstract class AbstractPet implements Pet {
         }
     }
 
+    /**
+     * 自动转向
+     * 按配置的间隔朝向指针，拖拽中或关闭该行为时跳过
+     */
     private void updateFacing(long now) {
         if (!facePointerEnabled || dragging) {
             return;
@@ -1135,6 +1541,10 @@ public abstract class AbstractPet implements Pet {
         faceTo(input().pointerX());
     }
 
+    /**
+     * 刷新动画
+     * 结束到期的一次性动画并执行其回调，再按状态机选择动画
+     */
     private void updateAnimation(long now) {
         if (context == null) {
             return;
@@ -1154,6 +1564,10 @@ public abstract class AbstractPet implements Pet {
         play(desiredAnimation(now));
     }
 
+    /**
+     * 解析动画名
+     * 把名称规整为实际存在的动画，依次回退到默认动画与任意可用动画
+     */
     private String resolveAnimationName(String animation) {
         PetDescriptor descriptor = descriptor();
         String candidate = animation;
@@ -1169,6 +1583,10 @@ public abstract class AbstractPet implements Pet {
         return descriptor.animations().keySet().stream().findFirst().orElse(null);
     }
 
+    /**
+     * 挑选可用动画
+     * 返回第一个存在的动画名，都不存在时返回首选名
+     */
     private String firstAvailable(String preferred, String... fallbacks) {
         if (preferred != null && descriptor().hasAnimation(preferred)) {
             return preferred;
@@ -1181,6 +1599,10 @@ public abstract class AbstractPet implements Pet {
         return preferred;
     }
 
+    /**
+     * 校验上下文
+     * 返回宠物上下文，未加载或已卸载时抛出异常
+     */
     private PetContext requireContext() {
         if (context == null) {
             throw new IllegalStateException("宠物尚未加载或已经卸载");
@@ -1188,6 +1610,10 @@ public abstract class AbstractPet implements Pet {
         return context;
     }
 
+    /**
+     * 秒换算成纳秒
+     * 把秒数换算成纳秒，负数按零处理
+     */
     private static long secondsToNanos(double seconds) {
         return (long) (Math.max(0.0, seconds) * 1_000_000_000L);
     }

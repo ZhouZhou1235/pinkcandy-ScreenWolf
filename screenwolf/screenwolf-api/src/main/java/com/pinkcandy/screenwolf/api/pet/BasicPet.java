@@ -1,9 +1,11 @@
 package com.pinkcandy.screenwolf.api.pet;
 
 /**
- * 纯数据宠物：只使用 {@code pet.properties} + jar 内动画，不写任何代码。
+ * 纯数据宠物
  *
- * <p>宠物 jar 没有声明 {@code main} 入口类时，加载器会自动使用这个实现。</p>
+ * 只依赖 pet.properties 与 jar 内的动画资源，不包含业务代码。
+ * <p>
+ * 插件 jar 没有声明 main 入口类时，加载器会自动使用该实现。
  */
 public class BasicPet extends AbstractPet {
 }

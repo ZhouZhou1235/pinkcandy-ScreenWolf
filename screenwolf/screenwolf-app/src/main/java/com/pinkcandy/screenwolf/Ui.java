@@ -16,28 +16,59 @@ import javafx.scene.paint.Color;
 import java.net.URL;
 
 /**
- * 统一的界面样式与小组件，避免每个窗口各写一套内联样式。
+ * 界面工具
+ *
+ * 集中定义管理界面的窗口尺寸、配色与样式类，并提供布局与控件工厂。
+ * <p>这里只负责外观，不绑定业务逻辑，事件由各窗口自行挂载。</p>
  */
 final class Ui {
-
-    static final double MANAGER_WIDTH = 600;
-    static final double MANAGER_HEIGHT = 400;
+    // 管理窗口的默认宽度
+    static final double MANAGER_WIDTH = 750;
+    // 管理窗口的默认高度
+    static final double MANAGER_HEIGHT = 550;
+    // 面板类窗口的默认宽度
     static final double PANEL_WIDTH = 800;
+    // 面板类窗口的默认高度
     static final double PANEL_HEIGHT = 600;
 
+    // 品牌标识的显示宽度
+    static final double LOGO_WIDTH = 360;
+
+    // 页面内容允许的最小宽度
+    static final double CONTENT_MIN_WIDTH = 600;
+    // 页面内容允许的最大宽度
+    static final double CONTENT_MAX_WIDTH = 1000;
+
+    // 窗口允许缩放的最小宽度
+    static final double WINDOW_MIN_WIDTH = 640;
+
+    // 大号图标与主按钮图标的边长
     static final double ICON_LARGE = 48;
+    // 普通按钮内图标的边长
     static final double ICON_BUTTON = 32;
 
+    // 主题强调色
     static final Color ACCENT = Color.web("#2F5BE3");
+    // 主按钮使用的前景白色
     static final Color WHITE = Color.WHITE;
+    // 次级按钮图标的深灰色
     static final Color SECONDARY_ICON = Color.web("#394254");
+    // 弱化按钮图标的灰色
     static final Color MUTED_ICON = Color.web("#6E7688");
+    // 危险操作使用的红色
     static final Color DANGER = Color.web("#C33D52");
 
+    /**
+     * 创建实例
+     * 私有构造方法，该类型只提供静态工厂方法
+     */
     private Ui() {
     }
 
-    /** 给窗口应用统一主题。 */
+    /**
+     * 应用主题样式
+     * 为场景加载主题样式表，样式表缺失时忽略
+     */
     static void apply(Scene scene) {
         URL css = Ui.class.getResource("/theme.css");
         if (css != null) {
@@ -45,18 +76,30 @@ final class Ui {
         }
     }
 
+    /**
+     * 创建主标题
+     * 页面顶部的大号标题标签
+     */
     static Label title(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("title");
         return label;
     }
 
+    /**
+     * 创建设置项标题
+     * 设置项上方的小标题标签
+     */
     static Label fieldTitle(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("field-title");
         return label;
     }
 
+    /**
+     * 创建设置项提示
+     * 文本过长时自动换行
+     */
     static Label fieldHint(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("field-hint");
@@ -64,44 +107,84 @@ final class Ui {
         return label;
     }
 
+    /**
+     * 创建元信息标签
+     * 弱化显示作者、版本等附加信息
+     */
     static Label meta(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("meta");
         return label;
     }
 
+    /**
+     * 创建主按钮
+     * 使用默认图标尺寸
+     */
     static Button primary(String text, String icon) {
         return primary(text, icon, ICON_BUTTON);
     }
 
+    /**
+     * 创建主按钮
+     * 使用白色图标
+     */
     static Button primary(String text, String icon, double iconSize) {
         return button(text, icon, WHITE, "primary-button", iconSize);
     }
 
+    /**
+     * 创建次级按钮
+     * 使用默认图标尺寸
+     */
     static Button secondary(String text, String icon) {
         return secondary(text, icon, ICON_BUTTON);
     }
 
+    /**
+     * 创建次级按钮
+     * 使用深灰色图标
+     */
     static Button secondary(String text, String icon, double iconSize) {
         return button(text, icon, SECONDARY_ICON, "secondary-button", iconSize);
     }
 
+    /**
+     * 创建弱化按钮
+     * 使用默认图标尺寸
+     */
     static Button ghost(String text, String icon) {
         return ghost(text, icon, ICON_BUTTON);
     }
 
+    /**
+     * 创建弱化按钮
+     * 使用灰色图标
+     */
     static Button ghost(String text, String icon, double iconSize) {
         return button(text, icon, MUTED_ICON, "ghost-button", iconSize);
     }
 
+    /**
+     * 创建危险按钮
+     * 使用默认图标尺寸
+     */
     static Button danger(String text, String icon) {
         return danger(text, icon, ICON_BUTTON);
     }
 
+    /**
+     * 创建危险按钮
+     * 使用红色图标
+     */
     static Button danger(String text, String icon, double iconSize) {
         return button(text, icon, DANGER, "danger-button", iconSize);
     }
 
+    /**
+     * 组装按钮
+     * 按文案、图标、着色和样式类组装按钮，图标加载失败时只保留文字
+     */
     private static Button button(String text, String icon, Color tint, String styleClass, double iconSize) {
         Button button = new Button(text);
         button.getStyleClass().add(styleClass);
@@ -115,6 +198,10 @@ final class Ui {
         return button;
     }
 
+    /**
+     * 创建页头
+     * 带图标和标题，图标缺失时只保留标题
+     */
     static HBox header(String iconName, String titleText) {
         HBox header = new HBox(16);
         header.setAlignment(Pos.CENTER_LEFT);
@@ -132,30 +219,44 @@ final class Ui {
     }
 
     /**
-     * 统一页面容器：白色底，内容在窗口内居中，并随窗口大小自适应。
-     *
-     * <p>内容的最大宽高由调用方设置，这里只负责对齐，避免每个窗口各写一套。</p>
+     * 创建页面容器
+     * 内容居中并限制宽度区间
      */
     static StackPane page(Node content) {
+        if (content instanceof Region region) {
+            region.setMinWidth(CONTENT_MIN_WIDTH);
+            region.setMaxWidth(CONTENT_MAX_WIDTH);
+        }
         StackPane page = new StackPane(content);
         page.getStyleClass().add("page");
         StackPane.setAlignment(content, Pos.CENTER);
         return page;
     }
 
+    /**
+     * 创建水平弹性空白
+     * 在 HBox 中占满剩余宽度
+     */
     static Region spacer() {
         Region region = new Region();
         HBox.setHgrow(region, Priority.ALWAYS);
         return region;
     }
 
-    /** VBox 中的弹性空白：吸收多余高度让内容整体居中，窗口变小时自动让位。 */
+    /**
+     * 创建垂直弹性空白
+     * 在 VBox 中占满剩余高度
+     */
     static Region vspacer() {
         Region region = new Region();
         VBox.setVgrow(region, Priority.ALWAYS);
         return region;
     }
 
+    /**
+     * 创建分隔线
+     * 水平分隔线
+     */
     static Region divider() {
         Region region = new Region();
         region.getStyleClass().add("divider");

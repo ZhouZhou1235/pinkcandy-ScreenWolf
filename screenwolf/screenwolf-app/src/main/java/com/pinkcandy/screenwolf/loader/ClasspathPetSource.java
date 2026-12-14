@@ -16,23 +16,22 @@ import java.util.Properties;
 import java.util.TreeMap;
 
 /**
- * 随程序 classpath 发布的内置宠物资源来源。
+ * 内置宠物来源
  *
- * <p>为了在开发目录和打包后的 jar 中表现一致，内置宠物不扫描资源目录，
- * 而是读取动画根目录下的 {@code index.txt}：每行一个相对路径。</p>
+ * 宠物资源存放在 classpath 中，base 相对于类路径根。
  *
- * <ul>
- *   <li>帧图片：{@code default/default_0001.png}</li>
- *   <li>精灵表：{@code default.png}（水平排列，帧尺寸默认取精灵表高度）</li>
- * </ul>
+ * <p>base 会被规范化为不带前导斜杠、统一用斜杠分隔且以斜杠结尾的形式，读取时再拼回
+ * 绝对资源路径。</p>
  */
 final class ClasspathPetSource implements PetSource {
+    // 规范化后的 classpath 目录，形如 builtin/demo_wolf/
     private final String base;
+    // 展示名，用于界面与错误信息
     private final String displayName;
 
     /**
-     * @param base 资源根目录，例如 {@code builtin/demo_wolf/}
-     * @param displayName 错误信息中显示的名称
+     * 创建实例
+     * 统一分隔符并去掉前导斜杠，保证 base 总以斜杠结尾
      */
     ClasspathPetSource(String base, String displayName) {
         String normalized = base.replace('\\', '/').strip();
@@ -46,11 +45,19 @@ final class ClasspathPetSource implements PetSource {
         this.displayName = displayName;
     }
 
+    /**
+     * 获取来源名称
+     * 返回构造时给定的展示名
+     */
     @Override
     public String name() {
         return displayName;
     }
 
+    /**
+     * 获取默认 id
+     * 用 base 的最后一级目录名，如 builtin/demo_wolf/ 得到 demo_wolf
+     */
     @Override
     public String defaultId() {
         String trimmed = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
@@ -58,6 +65,10 @@ final class ClasspathPetSource implements PetSource {
         return slash < 0 ? trimmed : trimmed.substring(slash + 1);
     }
 
+    /**
+     * 读取配置
+     * 读取 classpath 根目录下的 pet.properties，不存在时返回 null
+     */
     @Override
     public Properties properties() throws IOException {
         byte[] data = read("pet.properties");
@@ -74,6 +85,11 @@ final class ClasspathPetSource implements PetSource {
         return properties;
     }
 
+    /**
+     * 读取动画清单
+     * 解析根目录下的 index.txt 动画清单并按动画名归组；清单缺失或包含绝对路径、.. 越界项时抛出
+     * IOException，文件开头的 BOM 与 # 注释行、空行都会被跳过，非图片行被忽略
+     */
     @Override
     public Map<String, List<String>> animationEntries(String root) throws IOException {
         byte[] data = read(root + "index.txt");
@@ -111,6 +127,10 @@ final class ClasspathPetSource implements PetSource {
         return result;
     }
 
+    /**
+     * 读取资源
+     * 按 /base+entry 拼接类路径读取资源，找不到时返回 null
+     */
     @Override
     public byte[] read(String entry) throws IOException {
         String path = "/" + base + entry;
@@ -122,24 +142,38 @@ final class ClasspathPetSource implements PetSource {
         }
     }
 
+    /**
+     * 创建类加载器
+     * 内置宠物类已在应用 classpath 中，创建空 URL 的类加载器复用应用类加载器
+     */
     @Override
     public PetClassLoader newClassLoader() {
-        // 内置宠物的入口类就在主程序里，空 URL 的宠物类加载器会回退到父加载器。
         return new PetClassLoader(new URL[0], Pet.class.getClassLoader());
     }
 
+    /**
+     * 获取来源路径
+     * 内置宠物没有独立文件，固定返回 null
+     */
     @Override
     public Path path() {
         return null;
     }
 
+    /**
+     * 判断内置宠物
+     * 内置来源固定返回 true
+     */
     @Override
     public boolean builtin() {
         return true;
     }
 
+    /**
+     * 释放资源
+     * 没有文件句柄需要释放，关闭为空操作
+     */
     @Override
     public void close() {
-        // classpath 资源无需释放
     }
 }

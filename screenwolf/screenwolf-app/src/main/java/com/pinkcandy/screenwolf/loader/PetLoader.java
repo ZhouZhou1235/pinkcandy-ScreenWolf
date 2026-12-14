@@ -21,21 +21,34 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * 宠物资源解析：jar 与内置资源共用同一套 {@code pet.properties} 与动画规则。
+ * 宠物加载器
  *
- * <p>动画既可以是 {@code <动画名>/0001.png} 这样的帧图片目录，也可以是
- * {@code <动画名>.png} 这样的精灵表；精灵表在加载时会切成帧字节，
- * 运行时统一按帧序列播放。</p>
+ * 负责校验 pet.properties、收集动画帧、解析入口类并构造 LoadedPet。
+ *
+ * <p>动画支持两种组织方式：动画目录下的逐帧图片，以及动画根目录下的单张精灵表（按 frameWidth、
+ * frameHeight、columns、rows、frames 配置切分）。动画数量、单动画帧数与帧图片总字节数都有上限，
+ * 帧尺寸不一致的图片会被跳过，避免损坏或恶意的宠物包拖垮进程。</p>
  */
 final class PetLoader {
+    // 单个宠物允许的动画数量上限
     private static final int MAX_ANIMATIONS = 64;
+    // 单个动画允许收集的帧数上限
     private static final int MAX_FRAMES_PER_ANIMATION = 2000;
+    // 全部帧图片的累计字节上限，防止超大宠物包耗尽内存
     private static final long MAX_TOTAL_FRAME_BYTES = 128L * 1024 * 1024;
 
+    /**
+     * 禁止实例化
+     * 工具类，不允许实例化
+     */
     private PetLoader() {
     }
 
-    /** 从一个资源来源加载宠物。失败时抛出带用户可读消息的异常。 */
+    /**
+     * 加载宠物
+     * 解析来源并返回可实例化的宠物：先校验 pet.properties，再收集动画帧并解析入口类，
+     * 中途失败会关闭已创建的类加载器并抛出带来源名称的加载异常
+     */
     static LoadedPet load(PetSource source) throws PetLoadException {
         String fileName = source.name();
         try {
@@ -64,6 +77,7 @@ final class PetLoader {
             int defaultFps = clamp(parseInt(properties.getProperty("fps"), 8), 1, 120);
             Map<String, AnimationClip> clips = new LinkedHashMap<>();
             Map<String, List<byte[]>> frames = new LinkedHashMap<>();
+            // 累计帧图片字节数，用于总量限制
             long totalBytes = 0;
 
             for (Map.Entry<String, List<String>> entry : entries.entrySet()) {
@@ -73,7 +87,7 @@ final class PetLoader {
                 int fps = clamp(parseInt(properties.getProperty("anim." + animation + ".fps"), defaultFps), 1, 120);
                 boolean loop = parseBoolean(properties.getProperty("anim." + animation + ".loop"), true);
 
-                // 动画根目录下的单个图片视为精灵表；子目录中的图片视为帧序列。
+                // 动画根目录下只有一张图片时按精灵表处理，帧数由配置或图片尺寸决定
                 if (names.size() == 1 && isSheetEntry(names.get(0), animationsRoot)) {
                     String sheetEntry = names.get(0);
                     byte[] sheetData = source.read(sheetEntry);
@@ -126,7 +140,8 @@ final class PetLoader {
                         width = probe.getWidth();
                         height = probe.getHeight();
                     }
-                    // 尺寸不一致的帧直接忽略，避免运行时画布尺寸混乱。
+
+                    // 同一动画内帧尺寸必须一致，尺寸不同的图片直接跳过
                     if (probe.getWidth() != width || probe.getHeight() != height) {
                         continue;
                     }
@@ -206,7 +221,10 @@ final class PetLoader {
         }
     }
 
-    /** 动画根目录下的直接图片视为精灵表；子目录图片视为帧序列。 */
+    /**
+     * 判断精灵表条目
+     * 判断条目是否为动画根目录下的单张图片，这种条目按精灵表切分
+     */
     private static boolean isSheetEntry(String entryName, String animationsRoot) {
         if (entryName == null || animationsRoot == null || !entryName.startsWith(animationsRoot)) {
             return false;
@@ -215,17 +233,9 @@ final class PetLoader {
     }
 
     /**
-     * 把精灵表切成帧字节，运行时仍然按普通帧序列播放。
-     *
-     * <p>默认按“水平排列、帧尺寸等于精灵表高度”解释。需要多行或非方形帧时，
-     * 可以在 {@code pet.properties} 中设置：</p>
-     * <pre>
-     * anim.default.frameWidth=64
-     * anim.default.frameHeight=64
-     * anim.default.columns=9
-     * anim.default.rows=1
-     * anim.default.frames=9
-     * </pre>
+     * 切分精灵表
+     * 把一张精灵表按配置的帧尺寸切分为多张 PNG 帧：帧宽高缺省取图片高度，行列数缺省由图片尺寸除以
+     * 帧尺寸得到，帧数超出容量或 MAX_FRAMES_PER_ANIMATION 时截断
      */
     private static List<byte[]> sliceSheet(
         BufferedImage sheet,
@@ -288,6 +298,10 @@ final class PetLoader {
         return frames;
     }
 
+    /**
+     * 校验配置版本
+     * 校验 pet.properties 的 schema，缺失或与当前 API 版本不一致时拒绝加载
+     */
     private static void validateSchema(Properties properties, String fileName) throws PetLoadException {
         int schema = parseInt(properties.getProperty("schema"), 0);
         if (schema == 0) {
@@ -300,6 +314,10 @@ final class PetLoader {
         }
     }
 
+    /**
+     * 确定入口类
+     * 确定入口类名，依次尝试 main 配置、服务文件与 API 默认类
+     */
     private static String resolveMainClass(PetSource source, Properties properties)
         throws IOException, PetLoadException {
         String configured = text(properties, "main", "");
@@ -318,6 +336,10 @@ final class PetLoader {
         return PetApi.DEFAULT_PET_CLASS;
     }
 
+    /**
+     * 校验入口类
+     * 加载入口类并校验其实现 Pet 接口、非接口非抽象且存在无参构造
+     */
     private static Class<? extends Pet> resolvePetClass(String className, ClassLoader loader)
         throws ClassNotFoundException, ReflectiveOperationException, PetLoadException {
         Class<?> raw = Class.forName(className, true, loader);
@@ -333,6 +355,10 @@ final class PetLoader {
         return typed;
     }
 
+    /**
+     * 读取图标
+     * 读取图标，配置无效或无法解码时依次回退到内置图标名和默认动画首帧
+     */
     private static byte[] readIcon(PetSource source, Properties properties, byte[] fallback) {
         String configured = text(properties, "icon", "");
         if (!configured.isEmpty()) {
@@ -342,7 +368,7 @@ final class PetLoader {
                     return data;
                 }
             } catch (IOException ignored) {
-                // 回退到默认图标
+                // 配置的图标读取失败时继续尝试默认图标名
             }
         }
         for (String name : new String[]{"icon.png", "icon.jpg", "icon.jpeg"}) {
@@ -352,12 +378,16 @@ final class PetLoader {
                     return data;
                 }
             } catch (IOException ignored) {
-                // 继续尝试下一个
+                // 默认图标名也读不到时使用默认动画首帧
             }
         }
         return fallback;
     }
 
+    /**
+     * 探测图片
+     * 解码图片字节，解码失败或格式不支持时返回 null
+     */
     private static BufferedImage probeImage(byte[] data) {
         try {
             return ImageIO.read(new ByteArrayInputStream(data));
@@ -366,11 +396,19 @@ final class PetLoader {
         }
     }
 
+    /**
+     * 探测图片尺寸
+     * 返回图片的宽高，解码失败时返回 {0, 0}
+     */
     private static int[] probeSize(byte[] data) {
         BufferedImage image = probeImage(data);
         return image == null ? new int[]{0, 0} : new int[]{image.getWidth(), image.getHeight()};
     }
 
+    /**
+     * 规范化目录
+     * 规范化动画目录，去掉前导斜杠并补齐结尾斜杠，空目录视为配置错误
+     */
     private static String normalizeRoot(String value, String fileName) throws PetLoadException {
         String root = value.replace('\\', '/').strip();
         while (root.startsWith("/")) {
@@ -385,11 +423,19 @@ final class PetLoader {
         return root;
     }
 
+    /**
+     * 取文件名
+     * 取路径最后一段作为文件名，用于按文件名做自然排序
+     */
     private static String fileName(String entryName) {
         int slash = entryName.lastIndexOf('/');
         return slash < 0 ? entryName : entryName.substring(slash + 1);
     }
 
+    /**
+     * 读取文本属性
+     * 读取去掉首尾空白的属性值，缺失或空白时返回默认值
+     */
     private static String text(Properties properties, String key, String fallback) {
         String value = properties.getProperty(key);
         if (value == null || value.isBlank()) {
@@ -398,6 +444,10 @@ final class PetLoader {
         return value.strip();
     }
 
+    /**
+     * 解析整数
+     * 解析整数，非法或缺省时返回默认值
+     */
     private static int parseInt(String value, int fallback) {
         try {
             return Integer.parseInt(value.strip());
@@ -406,6 +456,10 @@ final class PetLoader {
         }
     }
 
+    /**
+     * 解析布尔值
+     * 解析布尔属性，识别 true/1/yes/on 与 false/0/no/off，无法识别时返回默认值
+     */
     private static boolean parseBoolean(String value, boolean fallback) {
         if (value == null) {
             return fallback;
@@ -417,15 +471,23 @@ final class PetLoader {
         };
     }
 
+    /**
+     * 限制取值范围
+     * 把数值限制在闭区间内
+     */
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
     }
 
+    /**
+     * 静默关闭
+     * 关闭类加载器并忽略关闭异常，用于加载失败时的回滚
+     */
     private static void closeQuietly(PetClassLoader loader) {
         try {
             loader.close();
         } catch (IOException ignored) {
-            // 忽略
+            // 回滚时忽略关闭异常
         }
     }
 }

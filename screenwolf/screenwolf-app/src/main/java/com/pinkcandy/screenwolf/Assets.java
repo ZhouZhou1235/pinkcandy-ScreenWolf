@@ -18,12 +18,23 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * 程序资源
+ * 图像资源工具
+ *
+ * 统一处理 classpath 资源、窗口图标、图标着色与托盘图标。
+ * <p>加载失败时静默返回 null 或绘制占位图，避免资源缺失中断启动。</p>
  */
 final class Assets {
+    /**
+     * 创建实例
+     * 私有构造方法，该类型只提供静态工具方法
+     */
     private Assets() {
     }
 
+    /**
+     * 加载图像
+     * 从 classpath 读取图像，资源缺失或解码失败时返回 null
+     */
     static Image load(String resourcePath) {
         try (InputStream input = Assets.class.getResourceAsStream(resourcePath)) {
             if (input == null) {
@@ -36,6 +47,10 @@ final class Assets {
         }
     }
 
+    /**
+     * 设置窗口图标
+     * 为窗口添加应用图标，图标缺失时保持原样
+     */
     static void applyIcon(Stage stage) {
         Image icon = load("/images/icon.png");
         if (icon != null) {
@@ -44,11 +59,8 @@ final class Assets {
     }
 
     /**
-     * 窗口内的普通图片（图标、Logo、宠物缩略图）：统一开启平滑插值，
-     * 避免缩放时出现锯齿。
-     *
-     * <p>宠物动画精灵不适用：{@code PetWindow} 的 Canvas 用最近邻绘制，
-     * 保持像素级硬边。</p>
+     * 创建平滑图像视图
+     * 按等比方式缩放到给定边长，并开启平滑采样，供品牌图与图标使用
      */
     static ImageView smoothImage(Image image, double size) {
         ImageView view = new ImageView(image);
@@ -60,8 +72,8 @@ final class Assets {
     }
 
     /**
-     * 加载 {@code /icons/<name>.png}，可选按透明度染色。
-     * 返回 {@code null} 表示资源缺失，调用方应优雅降级。
+     * 加载图标
+     * 按名称读取 /icons 下的 PNG，可选地整体染成指定颜色
      */
     static ImageView icon(String name, double size, javafx.scene.paint.Color tint) {
         Image source = load("/icons/" + name + ".png");
@@ -72,6 +84,10 @@ final class Assets {
         return smoothImage(image, size);
     }
 
+    /**
+     * 图像着色
+     * 用指定颜色重绘图像中所有不透明像素，保留原有透明度
+     */
     private static Image tinted(Image source, javafx.scene.paint.Color tint) {
         int width = (int) Math.max(1, source.getWidth());
         int height = (int) Math.max(1, source.getHeight());
@@ -96,6 +112,10 @@ final class Assets {
         return result;
     }
 
+    /**
+     * 生成托盘图标
+     * 优先读取应用图标，失败时绘制占位图
+     */
     static BufferedImage trayImage() {
         try (InputStream input = Assets.class.getResourceAsStream("/images/icon.png")) {
             if (input != null) {
@@ -105,8 +125,8 @@ final class Assets {
                 }
             }
         } catch (IOException ignored) {
-            // 使用下面的占位图标。
         }
+        // 资源读取失败时绘制 32x32 的占位图标，避免托盘为空
         BufferedImage image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         try {

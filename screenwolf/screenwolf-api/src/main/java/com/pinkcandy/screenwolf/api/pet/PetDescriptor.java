@@ -10,20 +10,22 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * 一只宠物的元数据，由宠物 jar 内的 {@code pet.properties} 与
- * {@code assets/animations/} 目录共同描述。
+ * 宠物描述
  *
- * @param apiVersion      宠物要求的 API 版本（对应 {@code schema}）
- * @param id              稳定标识，只允许字母、数字、下划线、点和横线
- * @param name            显示名
- * @param version         宠物版本
- * @param author          作者
- * @param description     简介
- * @param mainClass       入口类；为空时使用内置 {@code BasicPet}
- * @param defaultScale    建议的初始像素缩放倍数
- * @param defaultAnimation 默认/待机动画名
- * @param animations      动画表，按声明顺序
- * @param source          宠物 jar 路径；内置宠物为 {@code null}
+ * 由 pet.properties 解析得到的宠物元数据，包含插件身份、入口类与动画资源
+ * <ul>
+ *   <li>apiVersion：插件声明兼容的 API 版本，必须大于 0</li>
+ *   <li>id：宠物唯一标识，只能是字母、数字、下划线、点和横线</li>
+ *   <li>name：宠物显示名</li>
+ *   <li>version：插件版本号，留空时取 0.0.0</li>
+ *   <li>author：作者</li>
+ *   <li>description：简介</li>
+ *   <li>mainClass：入口类名，为空时使用内置的 BasicPet</li>
+ *   <li>defaultScale：建议的初始缩放比例，小于等于 0 时按 1 处理</li>
+ *   <li>defaultAnimation：默认的待机动画名，留空时取动画表的第一项</li>
+ *   <li>animations：动画名到动画片段的只读映射，保持声明顺序</li>
+ *   <li>source：宠物 jar 的路径，内置宠物为 null</li>
+ * </ul>
  */
 public record PetDescriptor(
     int apiVersion,
@@ -38,8 +40,13 @@ public record PetDescriptor(
     Map<String, AnimationClip> animations,
     Path source
 ) {
+    // 宠物 id 的合法字符模板，只允许字母、数字、下划线、点和横线
     private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9_.-]+");
 
+    /**
+     * 校验并补全
+     * 紧凑构造方法，检查必填字段与 id 格式，把动画表复制为只读映射并为缺省字段补上默认值
+     */
     public PetDescriptor {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(name, "name");
@@ -60,16 +67,26 @@ public record PetDescriptor(
         defaultScale = defaultScale <= 0 ? 1 : defaultScale;
     }
 
-    /** 动画名 -> 片段；不存在返回 {@code null}。 */
+    /**
+     * 获取动画
+     * 指定名称的动画，不存在时返回 null
+     */
     public AnimationClip animation(String name) {
         return animations.get(name);
     }
 
+    /**
+     * 判断动画是否存在
+     * name 为 null 时返回 false
+     */
     public boolean hasAnimation(String name) {
         return name != null && animations.containsKey(name);
     }
 
-    /** 动画数量，供宠物列表展示。 */
+    /**
+     * 获取动画数量
+     * 已声明的动画数量
+     */
     public int animationCount() {
         return animations.size();
     }

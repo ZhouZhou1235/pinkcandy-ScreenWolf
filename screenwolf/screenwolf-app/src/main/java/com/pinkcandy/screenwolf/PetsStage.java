@@ -31,30 +31,46 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
- * 宠物管理窗口：显示、导入、删除独立宠物 jar。
+ * 宠物管理窗口
+ *
+ * 列出已加载的宠物，可切换启用状态、导入 jar、删除宠物与打开宠物目录。
+ * 每次显示前重新扫描宠物目录，窗口隐藏时释放已加载的宠物 jar。
  */
 final class PetsStage {
+    // 宠物管理窗口
     private final Stage stage = new Stage();
+    // 宠物目录服务，负责扫描、导入与删除
     private final PetDirectory directory;
+    // 当前设置，用于读取并保存宠物的启用状态
     private final AppSettings settings;
+    // 配置文件路径，保存启用状态时写回该文件
     private final Path settingsFile;
+    // 宠物列表视图
     private final ListView<LoadedPet> petList = new ListView<>();
+    // 状态栏标签，显示宠物数量或加载错误
     private final Label status = new Label();
+    // 本次显示期间已加载的宠物，窗口隐藏时统一释放
     private final List<LoadedPet> loaded = new ArrayList<>();
+    // 上次扫描目录时的加载错误
     private List<String> loadErrors = List.of();
 
+    /**
+     * 创建实例
+     * 初始化窗口标题、尺寸与图标，并在窗口隐藏时释放已加载的宠物
+     */
     PetsStage(Window owner, PetDirectory directory, AppSettings settings, Path settingsFile) {
         this.directory = directory;
         this.settings = settings;
         this.settingsFile = settingsFile;
         stage.initOwner(owner);
         stage.initModality(Modality.WINDOW_MODAL);
-        stage.setTitle("宠物");
+        stage.setTitle(Lang.t("宠物", "Pets"));
         stage.setResizable(true);
-        stage.setMinWidth(600);
+        stage.setMinWidth(Ui.WINDOW_MIN_WIDTH);
         stage.setMinHeight(460);
         Assets.applyIcon(stage);
         Scene scene = new Scene(buildContent(), Ui.PANEL_WIDTH, Ui.PANEL_HEIGHT);
@@ -63,14 +79,22 @@ final class PetsStage {
         stage.setOnHidden(event -> cleanup());
     }
 
+    /**
+     * 显示窗口
+     * 重新扫描宠物目录后以模态方式显示并等待关闭
+     */
     void show() {
         refresh();
         stage.showAndWait();
     }
 
+    /**
+     * 搭建宠物管理页
+     * 包含标题栏与添加按钮、宠物列表、状态栏和工具栏
+     */
     private StackPane buildContent() {
-        HBox header = Ui.header("menuGrid", "宠物");
-        Button add = Ui.primary("添加", "plus");
+        HBox header = Ui.header("menuGrid", Lang.t("宠物", "Pets"));
+        Button add = Ui.primary(Lang.t("添加", "Add"), "plus");
         add.setOnAction(event -> addPet());
         header.getChildren().addAll(Ui.spacer(), add);
 
@@ -79,6 +103,10 @@ final class PetsStage {
         petList.setMinHeight(220);
         petList.setFixedCellSize(86);
         petList.setCellFactory(view -> new ListCell<>() {
+            /**
+             * 刷新列表项
+             * 覆盖父类方法，按宠物信息重建图标、名称、来源、作者与启用开关
+             */
             @Override
             protected void updateItem(LoadedPet item, boolean empty) {
                 super.updateItem(item, empty);
@@ -92,7 +120,7 @@ final class PetsStage {
                 iconWrap.getStyleClass().add("pet-icon-wrap");
                 Image icon = iconOf(item);
                 if (icon != null) {
-                    // 列表缩略图属于窗口图片，平滑缩放；宠物动画精灵才保持最近邻。
+                    // 图标按 64 像素平滑缩放后放入图标容器
                     iconWrap.getChildren().add(Assets.smoothImage(icon, 64));
                 } else {
                     Label placeholder = new Label(item.name().isBlank() ? "?" : item.name().substring(0, 1));
@@ -102,17 +130,23 @@ final class PetsStage {
 
                 Label name = new Label(item.name());
                 name.getStyleClass().add("pet-name");
-                String author = item.descriptor().author().isBlank() ? "未知作者" : item.descriptor().author();
-                String origin = item.isBuiltin() ? "内置宠物" : "号码：" + item.id();
+                String author = item.descriptor().author().isBlank()
+                    ? Lang.t("未知作者", "Unknown author")
+                    : item.descriptor().author();
+                String origin = item.isBuiltin()
+                    ? Lang.t("内置宠物", "Built-in pet")
+                    : Lang.t("号码：", "ID: ") + item.id();
                 Label meta = new Label(
-                    origin + " 版本：" + item.descriptor().version() + " 作者：" + author
+                    origin
+                        + Lang.t(" 版本：", "  Version: ") + item.descriptor().version()
+                        + Lang.t(" 作者：", "  Author: ") + author
                 );
                 meta.getStyleClass().add("pet-meta");
                 Label description = new Label(item.descriptor().description());
                 description.getStyleClass().add("pet-description");
 
                 VBox text = new VBox(2, name, meta, description);
-                CheckBox enabled = new CheckBox("启用");
+                CheckBox enabled = new CheckBox(Lang.t("启用", "Enabled"));
                 enabled.getStyleClass().add("pet-toggle");
                 enabled.setFocusTraversable(false);
                 enabled.setMinWidth(64);
@@ -132,7 +166,7 @@ final class PetsStage {
         status.getStyleClass().add("status");
         status.setWrapText(true);
 
-        Button delete = Ui.danger("删除选中", "trashcan");
+        Button delete = Ui.danger(Lang.t("删除选中", "Delete selected"), "trashcan");
         delete.disableProperty().bind(Bindings.createBooleanBinding(
             () -> {
                 LoadedPet selected = petList.getSelectionModel().getSelectedItem();
@@ -141,11 +175,11 @@ final class PetsStage {
             petList.getSelectionModel().selectedItemProperty()
         ));
         delete.setOnAction(event -> deletePet());
-        Button open = Ui.secondary("打开目录", "open");
+        Button open = Ui.secondary(Lang.t("打开目录", "Open folder"), "open");
         open.setOnAction(event -> openDirectory());
-        Button refresh = Ui.ghost("刷新", "return", Ui.ICON_BUTTON);
+        Button refresh = Ui.ghost(Lang.t("刷新", "Refresh"), "return", Ui.ICON_BUTTON);
         refresh.setOnAction(event -> refresh());
-        Button close = Ui.ghost("关闭", null);
+        Button close = Ui.ghost(Lang.t("关闭", "Close"), null);
         close.setDefaultButton(true);
         close.setOnAction(event -> stage.close());
 
@@ -154,17 +188,23 @@ final class PetsStage {
 
         VBox content = new VBox(14, header, petList, status, toolbar);
         content.setPadding(new Insets(24));
-        content.setMaxWidth(Ui.PANEL_WIDTH);
         content.setMaxHeight(Double.MAX_VALUE);
         VBox.setVgrow(petList, Priority.ALWAYS);
 
         return Ui.page(content);
     }
 
+    /**
+     * 创建空状态提示
+     * 生成列表为空时显示的占位区域，引导用户导入宠物 jar
+     */
     private static VBox createEmptyState() {
-        Label title = new Label("还没有宠物");
+        Label title = new Label(Lang.t("还没有宠物", "No pets yet"));
         title.getStyleClass().add("empty-title");
-        Label hint = new Label("点击右上角“添加宠物”，导入一个宠物 jar");
+        Label hint = new Label(Lang.t(
+            "点击右上角“添加宠物”，导入一个宠物 jar",
+            "Use Add in the top-right corner to import a pet jar"
+        ));
         hint.getStyleClass().add("empty-hint");
         VBox empty = new VBox(6, title, hint);
         empty.setAlignment(Pos.CENTER);
@@ -172,6 +212,10 @@ final class PetsStage {
         return empty;
     }
 
+    /**
+     * 解码宠物图标
+     * 把图标字节读成图像，没有图标或解码失败时返回 null
+     */
     private static Image iconOf(LoadedPet pet) {
         byte[] bytes = pet.icon();
         if (bytes.length == 0) {
@@ -181,6 +225,10 @@ final class PetsStage {
         return image.isError() ? null : image;
     }
 
+    /**
+     * 刷新宠物列表
+     * 释放旧宠物后重新扫描目录，用扫描结果重建列表并更新状态栏
+     */
     private void refresh() {
         cleanup();
         PetDirectory.LoadReport report = directory.loadAll();
@@ -190,6 +238,10 @@ final class PetsStage {
         updateStatus();
     }
 
+    /**
+     * 切换宠物启用
+     * 修改指定宠物的启用状态并立即保存，保存失败时把勾选与设置一并回滚
+     */
     private void togglePet(String petId, CheckBox enabled) {
         boolean target = enabled.isSelected();
         settings.setPetEnabled(petId, target);
@@ -198,26 +250,46 @@ final class PetsStage {
         } catch (IOException e) {
             settings.setPetEnabled(petId, !target);
             enabled.setSelected(!target);
-            showError("保存失败", e.getMessage());
+            showError(Lang.t("保存失败", "Save failed"), e.getMessage());
         }
         updateStatus();
     }
 
+    /**
+     * 刷新状态栏
+     * 优先显示加载错误，否则显示宠物总数与已启用数量
+     */
     private void updateStatus() {
         status.getStyleClass().remove("status-error");
         if (!loadErrors.isEmpty()) {
             status.getStyleClass().add("status-error");
-            status.setText("部分宠物加载失败：\n" + String.join("\n", loadErrors));
+            status.setText(Lang.t("部分宠物加载失败：\n", "Some pets failed to load:\n") + String.join("\n", loadErrors));
             return;
         }
         long enabledCount = loaded.stream().filter(pet -> settings.isPetEnabled(pet.id())).count();
-        status.setText("共 " + loaded.size() + " 只宠物，已启用 " + enabledCount + " 只");
+        if (Lang.isEnglish()) {
+            status.setText(loaded.size() + " pets, " + enabledCount + " enabled");
+        } else {
+            status.setText(String.format(
+                Locale.ROOT,
+                Lang.zh("共 %d 只宠物，已启用 %d 只"),
+                loaded.size(),
+                enabledCount
+            ));
+        }
     }
 
+    /**
+     * 导入宠物
+     * 弹出文件选择框选取宠物 jar，导入后立即释放加载器并刷新列表
+     */
     private void addPet() {
         FileChooser chooser = new FileChooser();
-        chooser.setTitle("选择宠物 jar");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("宠物 jar (*.jar)", "*.jar"));
+        chooser.setTitle(Lang.t("选择宠物 jar", "Select pet jar"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+            Lang.t("宠物 jar (*.jar)", "Pet jar (*.jar)"),
+            "*.jar"
+        ));
         File selected = chooser.showOpenDialog(stage);
         if (selected == null) {
             return;
@@ -227,27 +299,37 @@ final class PetsStage {
             imported.close();
             refresh();
         } catch (IOException e) {
-            showError("添加失败", e.getMessage());
+            showError(Lang.t("添加失败", "Add failed"), e.getMessage());
         }
     }
 
+    /**
+     * 删除宠物
+     * 确认后删除选中的非内置宠物及其 jar 文件，随后刷新列表
+     */
     private void deletePet() {
         LoadedPet selected = petList.getSelectionModel().getSelectedItem();
         if (selected == null) {
-            showError("删除失败", "请先选中一只宠物");
+            showError(Lang.t("删除失败", "Delete failed"), Lang.t("请先选中一只宠物", "Select a pet first"));
             return;
         }
         if (selected.isBuiltin()) {
-            showError("无法删除", "内置宠物不能删除");
+            showError(Lang.t("无法删除", "Cannot delete"), Lang.t("内置宠物不能删除", "Built-in pets cannot be deleted"));
             return;
         }
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.initOwner(stage);
-        confirm.setTitle("删除宠物");
+        confirm.setTitle(Lang.t("删除宠物", "Delete pet"));
         confirm.setHeaderText(null);
-        confirm.setContentText(
-            "确定删除 \"" + selected.name() + "\"？\njar 文件会从 " + directory.directory() + " 中删除。"
-        );
+        confirm.setContentText(String.format(
+            Locale.ROOT,
+            Lang.t(
+                "确定删除 \"%s\"？\njar 文件会从 %s 中删除。",
+                "Delete \"%s\"?\nThe jar file will be removed from %s."
+            ),
+            selected.name(),
+            directory.directory()
+        ));
         Optional<ButtonType> result = confirm.showAndWait();
         if (result.isEmpty() || result.get() != ButtonType.OK) {
             return;
@@ -257,22 +339,30 @@ final class PetsStage {
             loaded.remove(selected);
             refresh();
         } catch (IOException e) {
-            showError("删除失败", e.getMessage());
+            showError(Lang.t("删除失败", "Delete failed"), e.getMessage());
         }
     }
 
+    /**
+     * 打开宠物目录
+     * 用系统文件管理器打开目录，系统不支持时给出提示
+     */
     private void openDirectory() {
         try {
             if (Desktop.isDesktopSupported()) {
                 Desktop.getDesktop().open(directory.directory().toFile());
             } else {
-                showError("无法打开", "当前系统不支持打开文件夹");
+                showError(Lang.t("无法打开", "Cannot open"), Lang.t("当前系统不支持打开文件夹", "This system cannot open folders"));
             }
         } catch (IOException | RuntimeException e) {
-            showError("无法打开", e.getMessage());
+            showError(Lang.t("无法打开", "Cannot open"), e.getMessage());
         }
     }
 
+    /**
+     * 释放已加载宠物
+     * 逐个关闭本次加载的宠物，释放它们的 jar 与类加载器
+     */
     private void cleanup() {
         for (LoadedPet pet : loaded) {
             pet.close();
@@ -280,12 +370,18 @@ final class PetsStage {
         loaded.clear();
     }
 
+    /**
+     * 显示错误提示
+     * 弹出错误对话框，消息为空时显示未知错误
+     */
     private void showError(String title, String message) {
         Alert alert = new Alert(Alert.AlertType.ERROR);
         alert.initOwner(stage);
         alert.setTitle(title);
         alert.setHeaderText(null);
-        alert.setContentText(message == null || message.isBlank() ? "未知错误" : message);
+        alert.setContentText(message == null || message.isBlank()
+            ? Lang.t("未知错误", "Unknown error")
+            : message);
         alert.showAndWait();
     }
 }

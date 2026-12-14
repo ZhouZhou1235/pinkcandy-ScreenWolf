@@ -1,58 +1,101 @@
 package com.pinkcandy.screenwolf.api.view;
 
 /**
- * 宠物在屏幕上的展示接口，由主程序实现。
+ * 宠物视图
  *
- * <p>宠物代码只通过这个接口控制精灵、位置和窗口，不接触 JavaFX。</p>
+ * 插件通过该接口控制动画、朝向、缩放、位置与窗口外观
  */
 public interface PetView {
+
     /**
-     * 切换到指定动画并循环播放。动画不存在时忽略（可通过 {@link #hasAnimation} 判断）。
+     * 播放动画
+     * 切换到指定动画并从头循环播放，动画不存在或与当前动画相同时不做任何处理
      */
     void play(String animation);
 
-    /** 当前动画名；尚未播放任何动画时可能为 {@code null}。 */
+    /**
+     * 获取当前动画
+     * 尚未播放任何动画时可能为 null
+     */
     String currentAnimation();
 
-    /** 是否存在指定动画。 */
+    /**
+     * 判断动画是否存在
+     * 检查是否存在指定名称的动画资源
+     */
     boolean hasAnimation(String animation);
 
-    /** 是否水平翻转（镜像）当前帧。 */
+    /**
+     * 设置水平翻转
+     * 用于让宠物面朝左或朝右
+     */
     void setFlipX(boolean flip);
 
+    /**
+     * 判断是否翻转
+     * 当前是否处于水平翻转状态
+     */
     boolean isFlipX();
 
-    /** 设置像素缩放倍数；运行时按整数倍做最近邻放大。 */
+    /**
+     * 设置缩放比例
+     * 实现按最近邻放大并把过小的值限制到允许的下限
+     */
     void setScale(double scale);
 
+    /**
+     * 获取缩放比例
+     * 当前的显示缩放比例
+     */
     double scale();
 
-    /** 把宠物窗口左上角移动到屏幕坐标。 */
+    /**
+     * 移动窗口
+     * 把宠物窗口移动到指定的屏幕坐标，超出屏幕边界时由实现自动收回
+     */
     void moveTo(double screenX, double screenY);
 
     /**
-     * 宠物当前所在屏幕的工作区。
-     *
-     * <p>默认返回 {@link ScreenArea#EMPTY}，桌面宠物需要屏幕边界时先判断
-     * {@link ScreenArea#isEmpty()}。桌宠可以据此实现散步、贴边和抛掷。</p>
+     * 获取工作区域
+     * 宠物所在屏幕的可用工作区域，默认实现返回空区域表示未提供该信息
      */
     default ScreenArea workArea() {
         return ScreenArea.EMPTY;
     }
 
-    /** 设置窗口是否始终置顶。 */
+    /**
+     * 设置窗口置顶
+     * 宠物窗口是否始终显示在其他窗口之上
+     */
     void setAlwaysOnTop(boolean value);
 
-    /** 设置窗口不透明度，范围 0.0–1.0。 */
+    /**
+     * 设置不透明度
+     * 取值 0 到 1，超出范围时由实现截断
+     */
     void setOpacity(double opacity);
 
+    /**
+     * 获取窗口横坐标
+     * 宠物窗口左上角的屏幕横坐标
+     */
     double x();
 
+    /**
+     * 获取窗口纵坐标
+     * 宠物窗口左上角的屏幕纵坐标
+     */
     double y();
 
-    /** 窗口当前宽度（帧宽 × 缩放）。 */
+    /**
+     * 获取窗口宽度
+     * 宠物窗口的显示宽度，由动画帧宽乘以缩放比例得到
+     */
     double width();
 
-    /** 窗口当前高度（帧高 × 缩放）。 */
+    /**
+     * 获取窗口高度
+     * 宠物窗口的显示高度，由动画帧高乘以缩放比例得到
+     */
     double height();
 }

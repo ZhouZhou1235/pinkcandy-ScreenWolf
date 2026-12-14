@@ -13,38 +13,61 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * 宠物来源管理：内置宠物 + 数据目录中 {@code pets/} 文件夹的宠物 jar。
+ * 宠物目录
  *
- * <p>内置宠物随主程序发布、不可删除；扫描、导入、删除用户 jar 时只操作文件，
- * jar 内部资产由 {@link PetJarLoader} 读取。</p>
+ * 负责扫描 pets 目录、汇总内置与 jar 宠物、导入和删除宠物 jar。内置宠物先注册并占用各自的 id，
+ * jar 宠物与已有 id 冲突时会被关闭，jar 之间的冲突还会记录错误。报告中的宠物由调用方负责关闭。
  */
 public final class PetDirectory {
-    /** 一次扫描的结果：成功加载的宠物与失败信息。 */
+    /**
+     * 加载报告
+     *
+     * 一次加载的结果，包含成功加载的宠物与失败原因。pets 与 errors 都不可修改，errors 逐条对应
+     * 加载失败的原因，可直接展示给用户。
+     */
     public record LoadReport(List<LoadedPet> pets, List<String> errors) {
+        /**
+         * 判断空结果
+         * 是否没有加载到任何宠物
+         */
         public boolean isEmpty() {
             return pets.isEmpty();
         }
     }
 
+    // 宠物目录的绝对路径
     private final Path directory;
+    // 复用的 jar 宠物加载器，自身无状态
     private final PetJarLoader loader = new PetJarLoader();
 
+    /**
+     * 创建实例
+     * 规范化目录路径并确保目录存在
+     */
     public PetDirectory(Path directory) throws IOException {
         this.directory = directory.toAbsolutePath().normalize();
         Files.createDirectories(this.directory);
     }
 
+    /**
+     * 获取目录
+     * 返回宠物目录的绝对路径
+     */
     public Path directory() {
         return directory;
     }
 
-    /** 加载内置宠物以及 {@code pets/} 下所有 jar；单个来源失败不会影响其它宠物。 */
+    /**
+     * 加载全部宠物
+     * 先注册内置宠物再加载目录中的 jar，按名称排序返回报告。单个宠物失败只记录错误并继续，
+     * 目录扫描失败时直接返回已有结果。
+     */
     public LoadReport loadAll() {
         List<LoadedPet> pets = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         Map<String, LoadedPet> byId = new HashMap<>();
 
-        // 内置宠物优先：旧版本放在 pets/ 下的同名示例 jar 会被忽略。
+        // 内置宠物优先注册，先占用各自的 id
         try {
             for (LoadedPet builtin : BuiltinPets.loadAll()) {
                 LoadedPet previous = byId.putIfAbsent(builtin.id(), builtin);
@@ -70,8 +93,8 @@ public final class PetDirectory {
                 LoadedPet loaded = loader.load(jar);
                 LoadedPet previous = byId.putIfAbsent(loaded.id(), loaded);
                 if (previous != null) {
+                    // id 重复时关闭新实例，内置宠物优先占用 id
                     loaded.close();
-                    // 与内置宠物重名的旧 jar 静默忽略，其它重复仍然是错误。
                     if (!previous.isBuiltin()) {
                         errors.add(jar.getFileName() + "：宠物 id 重复（" + loaded.id() + "）");
                     }
@@ -86,7 +109,10 @@ public final class PetDirectory {
         return new LoadReport(List.copyOf(pets), List.copyOf(errors));
     }
 
-    /** 列出宠物 jar，支持 {@code pets/*.jar} 与 {@code pets/<目录>/*.jar}。 */
+    /**
+     * 列出 jar 文件
+     * 扫描目录及一级子目录，跳过隐藏文件并按路径排序
+     */
     public List<Path> listJars() throws IOException {
         try (Stream<Path> stream = Files.walk(directory, 2)) {
             return stream
@@ -99,9 +125,9 @@ public final class PetDirectory {
     }
 
     /**
-     * 导入一个宠物 jar：先校验，再复制到 pets 目录。
-     *
-     * @return 已经加载好的宠物；失败时抛出带用户可读消息的异常
+     * 导入宠物 jar
+     * 校验并复制外部 jar 到宠物目录，返回加载好的宠物。复制前先完整加载一次，避免坏 jar 落盘；
+     * 与内置 id 冲突或同名文件已存在时拒绝导入，复制后加载失败会删除副本。
      */
     public LoadedPet importJar(Path source) throws IOException {
         Path file = source.toAbsolutePath().normalize();
@@ -111,7 +137,8 @@ public final class PetDirectory {
         if (!file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
             throw new IOException("宠物必须是 .jar 文件");
         }
-        // 先校验源文件，避免把损坏的 jar 复制进来。
+
+        // 先完整加载校验，避免把损坏的 jar 复制进目录
         LoadedPet validated;
         try {
             validated = loader.load(file);
@@ -145,7 +172,10 @@ public final class PetDirectory {
         }
     }
 
-    /** 删除宠物 jar。先释放类加载器，避免 Windows 上文件被占用。内置宠物不可删除。 */
+    /**
+     * 删除宠物
+     * 删除宠物 jar，仅允许删除目录内的非内置宠物
+     */
     public void delete(LoadedPet pet) throws IOException {
         if (pet.isBuiltin()) {
             throw new IOException("内置宠物不能删除");

@@ -6,35 +6,57 @@ import com.pinkcandy.screenwolf.api.storage.PetStorage;
 import com.pinkcandy.screenwolf.api.view.PetView;
 
 /**
- * 宠物可访问的运行时上下文：视图、输入、存储、配置和日志。
+ * 宠物运行上下文
+ *
+ * 汇总视图、输入、存档、配置、日志与气泡等能力
  */
 public interface PetContext {
-    /** 宠物 id（来自 {@code pet.properties}）。 */
+
+    /**
+     * 获取宠物标识
+     * 当前宠物的唯一标识
+     */
     String id();
 
-    /** 宠物元数据。 */
+    /**
+     * 获取宠物描述
+     * 当前宠物的描述信息，包含动画表与来源路径
+     */
     PetDescriptor descriptor();
 
-    /** 精灵与窗口控制。 */
+    /**
+     * 获取视图
+     * 宠物窗口视图，用于控制动画与窗口外观
+     */
     PetView view();
 
-    /** 全局输入快照。 */
+    /**
+     * 获取输入快照
+     * 最新的全局输入快照
+     */
     InputSnapshot input();
 
-    /** 每只宠物独立的持久化存储。 */
+    /**
+     * 获取存档
+     * 该宠物的存档读写接口
+     */
     PetStorage storage();
 
-    /** 宠物 jar 内 {@code pet.properties} 的只读视图。 */
+    /**
+     * 获取配置
+     * 该宠物的只读配置
+     */
     PetConfig config();
 
-    /** 写一条日志（主程序会加上宠物 id 前缀）。 */
+    /**
+     * 输出日志
+     * 宿主会在日志前加上宠物标识
+     */
     void log(String message);
 
     /**
-     * 在宠物头顶显示消息气泡。
-     *
-     * @param text      文本
-     * @param millis    显示时长（毫秒）
+     * 显示气泡
+     * 在宠物头顶显示文字，millis 为显示时长（毫秒）
      */
     void showBubble(String text, long millis);
 }

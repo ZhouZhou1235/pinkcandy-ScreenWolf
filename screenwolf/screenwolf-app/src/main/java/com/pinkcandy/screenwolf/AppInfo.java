@@ -1,17 +1,50 @@
 package com.pinkcandy.screenwolf;
 
 /**
- * 程序元信息，集中放在一处，供管理页 / 关于页 / 日志使用。
+ * 程序元信息
+ *
+ * 集中提供名称、标语、作者与版本号。
+ * <p>管理窗口、托盘与日志共用这里的取值，其中名称类文案会经过 Lang 切换语言。</p>
  */
 final class AppInfo {
-    static final String NAME = "屏幕有狼";
-    static final String AUTHOR = "大蓝狗周周";
+    // 版本号，优先取 jar 清单中的实现版本，未打包时回落为 development
     static final String VERSION = resolveVersion();
-    static final String TAGLINE = "周周的桌面宠物游戏";
 
+    /**
+     * 创建实例
+     * 私有构造方法，该类型只承载静态成员
+     */
     private AppInfo() {
     }
 
+    /**
+     * 读取应用名称
+     * 按当前语言返回中文或英文名称
+     */
+    static String name() {
+        return Lang.t("屏幕有狼", "Screen Wolf");
+    }
+
+    /**
+     * 读取应用标语
+     * 显示在管理窗口的品牌区
+     */
+    static String tagline() {
+        return Lang.t("周周制作的桌面宠物程序", "A desktop pet game by pinkcandyzhou");
+    }
+
+    /**
+     * 读取作者署名
+     * 显示在管理窗口底部信息栏
+     */
+    static String author() {
+        return Lang.t("大蓝狗周周", "pinkcandyzhou");
+    }
+
+    /**
+     * 解析版本号
+     * 从包清单读取实现版本，读取不到时返回 development
+     */
     private static String resolveVersion() {
         String version = AppInfo.class.getPackage().getImplementationVersion();
         return version == null || version.isBlank() ? "development" : version;

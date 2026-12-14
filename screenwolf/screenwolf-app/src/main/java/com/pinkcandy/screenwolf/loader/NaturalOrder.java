@@ -3,14 +3,28 @@ package com.pinkcandy.screenwolf.loader;
 import java.util.Comparator;
 
 /**
- * 自然排序：让 {@code frame_2} 排在 {@code frame_10} 前面。
+ * 自然顺序比较器
+ *
+ * 使 a2 排在 a10 之前，用于帧文件与动画名排序。
+ *
+ * <p>数字段先比较去前导零后的长度再比较字面值，从而体现数值大小；非数字字符按 Unicode 顺序
+ * 逐个比较，前缀相同时短者在前。</p>
  */
 final class NaturalOrder implements Comparator<String> {
+    // 比较器无状态，全局共用一个实例
     static final NaturalOrder INSTANCE = new NaturalOrder();
 
+    /**
+     * 创建实例
+     * 私有构造，只允许通过 INSTANCE 使用
+     */
     private NaturalOrder() {
     }
 
+    /**
+     * 比较字符串
+     * 逐字符比较，遇到数字段时按数值大小比较
+     */
     @Override
     public int compare(String left, String right) {
         int i = 0;
@@ -48,6 +62,10 @@ final class NaturalOrder implements Comparator<String> {
         return Integer.compare(left.length(), right.length());
     }
 
+    /**
+     * 去除前导零
+     * 去掉数字串开头的 0，至少保留一位
+     */
     private static String stripLeadingZeros(String number) {
         int index = 0;
         while (index < number.length() - 1 && number.charAt(index) == '0') {

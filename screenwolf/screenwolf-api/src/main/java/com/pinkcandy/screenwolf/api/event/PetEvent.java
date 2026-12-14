@@ -1,10 +1,12 @@
 package com.pinkcandy.screenwolf.api.event;
 
 /**
- * 桌宠收到的事件。
+ * 宠物事件
  *
- * <p>坐标一律使用屏幕坐标（与 JavaFX {@code getScreenX()} 一致），单位是逻辑像素。
- * 宠物代码通常不需要处理坐标换算。</p>
+ * 宿主动发给宠物的封闭事件集合，覆盖指针、按键、滚轮、拖拽、摇晃与键鼠活动统计。
+ * <p>
+ * 事件中的坐标一律为屏幕坐标，与 JavaFX 的 getScreenX 一致，单位为逻辑像素。
+ * sealed 与 permits 限定了全部可分发的事件类型，插件只能接收这些记录类事件，不能自行扩展新的事件类型。
  */
 public sealed interface PetEvent
     permits PetEvent.PointerEntered,
@@ -20,67 +22,114 @@ public sealed interface PetEvent
             PetEvent.MouseActivity,
             PetEvent.Custom {
 
-    /** 鼠标按键。 */
+    /**
+     * 鼠标按键类型
+     *
+     * 事件中使用的鼠标按键
+     */
     enum Button {
+        // 鼠标左键
         PRIMARY,
+        // 鼠标右键
         SECONDARY,
+        // 鼠标中键，即滚轮按键
         MIDDLE,
+        // 未能归入以上三类的其他按键
         OTHER
     }
 
-    /** 鼠标进入宠物窗口。 */
+    /**
+     * 指针进入事件
+     *
+     * 指针进入宠物窗口时产生，x、y 为进入点的屏幕坐标
+     */
     record PointerEntered(double x, double y) implements PetEvent {
     }
 
-    /** 鼠标离开宠物窗口。 */
+    /**
+     * 指针离开事件
+     *
+     * 指针离开宠物窗口时产生，不携带位置信息
+     */
     record PointerExited() implements PetEvent {
     }
 
-    /** 鼠标在宠物窗口内移动。 */
+    /**
+     * 指针移动事件
+     *
+     * 指针在宠物窗口内移动时产生，x、y 为当前指针的屏幕坐标
+     */
     record PointerMoved(double x, double y) implements PetEvent {
     }
 
-    /** 鼠标（或触摸）按下。{@code clickCount} 在双击时为 2。 */
+    /**
+     * 按下事件
+     *
+     * 在宠物上按下鼠标按键时产生，携带按键、按下位置的屏幕坐标与连续点击次数
+     */
     record Pressed(Button button, double x, double y, int clickCount) implements PetEvent {
     }
 
-    /** 鼠标松开。 */
+    /**
+     * 松开事件
+     *
+     * 松开鼠标按键时产生，x、y 为松开位置的屏幕坐标
+     */
     record Released(Button button, double x, double y) implements PetEvent {
     }
 
-    /** 拖拽中；{@code deltaX/deltaY} 是相对上一次拖拽的屏幕位移。 */
+    /**
+     * 拖拽事件
+     *
+     * 按住鼠标拖动宠物时产生，deltaX、deltaY 为相对上一次拖动位置的位移
+     */
     record Dragged(double x, double y, double deltaX, double deltaY) implements PetEvent {
     }
 
-    /** 滚轮滚动；{@code delta} 为正表示向下。 */
+    /**
+     * 滚轮事件
+     *
+     * 在宠物上滚动滚轮时产生，delta 为滚轮的滚动量
+     */
     record Wheel(double delta) implements PetEvent {
     }
 
-    /** 点击完成。 */
+    /**
+     * 点击事件
+     *
+     * 完成一次点击时产生，x、y 为点击位置的屏幕坐标
+     */
     record Clicked(Button button, int clickCount, double x, double y) implements PetEvent {
     }
 
     /**
-     * 检测到快速摇晃（左右反复甩动）。
+     * 摇晃事件
      *
-     * @param horizontal 是否水平摇晃
+     * 检测到摇晃动作时产生，horizontal 表示摇晃是否为水平方向
      */
     record Shaken(boolean horizontal) implements PetEvent {
     }
 
-    /** 全局键盘按下计数发生变化。 */
+    /**
+     * 键盘活动事件
+     *
+     * 全局键盘按下次数发生变化时产生，total 为累计次数，delta 为本次增量
+     */
     record KeyActivity(long total, long delta) implements PetEvent {
     }
 
-    /** 全局鼠标按下计数发生变化。 */
+    /**
+     * 鼠标活动事件
+     *
+     * 全局鼠标按下次数发生变化时产生，total 为累计次数，delta 为本次增量
+     */
     record MouseActivity(long total, long delta) implements PetEvent {
     }
 
     /**
-     * 自定义事件。宠物之间或主程序与宠物之间可以用它传递任意数据。
+     * 自定义事件
      *
-     * @param name    事件名
-     * @param payload 载荷，可为 {@code null}
+     * 插件自定的通用事件，用 name 区分业务类型，payload 为附带的数据
      */
     record Custom(String name, Object payload) implements PetEvent {
     }

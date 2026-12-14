@@ -1,53 +1,78 @@
 package com.pinkcandy.screenwolf.api.view;
 
 /**
- * 一块屏幕的工作区（不含任务栏、Dock 等系统保留区域）。
+ * 屏幕区域
  *
- * <p>坐标与 {@link PetView#moveTo(double, double)} 一致，单位是逻辑像素。
- * 桌宠可以用它把散步、贴边、抛掷等行为限制在当前屏幕内。</p>
- *
- * @param x      左上角 X
- * @param y      左上角 Y
- * @param width  宽度
- * @param height 高度
+ * 屏幕的工作区，x、y 为左上角屏幕坐标，width、height 为区域宽高，不含任务栏等系统保留区域
  */
 public record ScreenArea(double x, double y, double width, double height) {
-    /** 无法获取屏幕信息时使用；宽度为 0，调用方应跳过需要边界的玩法。 */
+
+    // 无法获取屏幕信息时使用的空区域，宽高均为 0
     public static final ScreenArea EMPTY = new ScreenArea(0, 0, 0, 0);
 
+    /**
+     * 校验宽高
+     * 紧凑构造方法，保证宽高不为负数
+     */
     public ScreenArea {
         if (width < 0 || height < 0) {
             throw new IllegalArgumentException("屏幕区域宽高不能为负数");
         }
     }
 
+    /**
+     * 获取右边界
+     * 区域右边界所在的横坐标
+     */
     public double maxX() {
         return x + width;
     }
 
+    /**
+     * 获取下边界
+     * 区域下边界所在的纵坐标
+     */
     public double maxY() {
         return y + height;
     }
 
+    /**
+     * 获取中心横坐标
+     * 区域中心点的横坐标
+     */
     public double centerX() {
         return x + width / 2.0;
     }
 
+    /**
+     * 获取中心纵坐标
+     * 区域中心点的纵坐标
+     */
     public double centerY() {
         return y + height / 2.0;
     }
 
+    /**
+     * 判断是否为空
+     * 区域的宽或高小于等于零
+     */
     public boolean isEmpty() {
         return width <= 0 || height <= 0;
     }
 
-    /** 把一个宽为 {@code itemWidth} 的物体限制在本区域水平范围内。 */
+    /**
+     * 限制横坐标
+     * 把横坐标限制在区域横向可容纳的范围内，itemWidth 为要放入的元素宽度
+     */
     public double clampX(double value, double itemWidth) {
         double right = x + Math.max(0, width - itemWidth);
         return Math.max(x, Math.min(value, right));
     }
 
-    /** 把一个高为 {@code itemHeight} 的物体限制在本区域垂直范围内。 */
+    /**
+     * 限制纵坐标
+     * 把纵坐标限制在区域纵向可容纳的范围内，itemHeight 为要放入的元素高度
+     */
     public double clampY(double value, double itemHeight) {
         double bottom = y + Math.max(0, height - itemHeight);
         return Math.max(y, Math.min(value, bottom));
