@@ -391,6 +391,9 @@ public final class ScreenWolfApp extends Application {
         }
         long startedAt = System.nanoTime();
         EntityDirectory.LoadReport report = entityDirectory.loadAll();
+        if (!report.errors().isEmpty()) {
+            log("实体加载失败：" + String.join("；", report.errors()));
+        }
 
         runtime.stop();
         // 按用户手动调整或自动排序后的实体加载顺序启动实体

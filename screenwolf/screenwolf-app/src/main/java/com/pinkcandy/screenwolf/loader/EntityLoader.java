@@ -38,6 +38,10 @@ import java.util.Properties;
  * 帧尺寸不一致的图片会被跳过，避免损坏或恶意的实体包拖垮进程。</p>
  */
 final class EntityLoader {
+    static {
+        ImageIO.setUseCache(false);
+    }
+
     // 单个实体允许的动画数量上限
     private static final int MAX_ANIMATIONS = 64;
     // 单个动画允许收集的帧数上限

@@ -1,6 +1,7 @@
 .vscode
 
 target
+__pycache__
 *.class
 *-bin
 
