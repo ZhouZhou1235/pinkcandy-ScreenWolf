@@ -1,5 +1,7 @@
 package com.pinkcandy.screenwolf.api.storage;
 
+import java.util.Set;
+
 /**
  * 宠物存档
  *
@@ -86,4 +88,12 @@ public interface PetStorage {
      * 把内存中的改动写入存档文件，宿主也会定期以及卸载时调用
      */
     void flush();
+
+    /**
+     * 列出存档键
+     * 返回当前存档中存在的全部键，默认空集合，用于信息窗口按实际存档内容原始展示
+     */
+    default Set<String> keys() {
+        return Set.of();
+    }
 }

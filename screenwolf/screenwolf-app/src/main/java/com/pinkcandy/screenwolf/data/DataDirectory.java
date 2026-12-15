@@ -8,22 +8,7 @@ import java.util.List;
 /**
  * 数据目录
  *
- * <p>解析并规范化程序的数据目录，优先级从高到低：</p>
- * <ol>
- *   <li>命令行 {@code --data=<path>} 或 {@code --data <path>}</li>
- *   <li>JVM 参数 {@code -Dscreenwolf.data=<path>}</li>
- *   <li>环境变量 {@code SCREENWOLF_DATA}</li>
- *   <li>默认：工作目录下的 {@code data/}</li>
- * </ol>
- *
- * <p>相对路径按工作目录解析，数据目录结构如下：</p>
- * <pre>
- * data/
- * ├── settings.properties
- * ├── entities/        # 实体 jar（宠物、物品等）
- * ├── save/            # 每个实体的存档
- * └── logs/
- * </pre>
+ * <p>解析并规范化程序数据目录，优先级依次为命令行、JVM 参数、环境变量与默认目录。</p>
  */
 public final class DataDirectory {
     // 实体 jar 目录名，宠物与物品等所有实体 jar 都放在这里

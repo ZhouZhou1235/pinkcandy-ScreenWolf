@@ -1,8 +1,13 @@
 package com.pinkcandy.screenwolf.runtime;
 
 import com.pinkcandy.screenwolf.api.animation.AnimationClip;
+import com.pinkcandy.screenwolf.api.config.PetConfig;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
+import com.pinkcandy.screenwolf.api.pet.PetDescriptor;
+import com.pinkcandy.screenwolf.api.storage.PetStorage;
+import com.pinkcandy.screenwolf.api.view.BubbleSettings;
 import com.pinkcandy.screenwolf.api.view.ItemView;
+import com.pinkcandy.screenwolf.api.view.PetMenuActions;
 import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 import com.pinkcandy.screenwolf.loader.LoadedEntity;
@@ -27,16 +32,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 实体窗口
  *
- * <p>一个桌面实体（宠物或物品）的透明无边框窗口与帧动画渲染，只负责显示和输入转发；
- * 行为逻辑在 {@code screenwolf-api} 与实体自己的代码里。</p>
- *
- * <p>舞台使用 {@link StageStyle#TRANSPARENT}，场景整体透明，鼠标事件由根容器统一接收后
- * 翻译成 {@link PetEvent}。像素画一律最近邻采样；置顶状态在窗口显示后必须再写一次。
- * 非交互物品会把根容器设为鼠标穿透，只作装饰。窗口获得焦点时通过回调通知运行时重新整理层叠顺序。</p>
+ * <p>负责实体的透明窗口、帧动画渲染与输入转发。</p>
  */
 public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     // 是否打印输入与移动调试日志，由 -Dscreenwolf.debug.input 开关
@@ -93,6 +94,12 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     private boolean pointerInside;
     // 是否已关闭，关闭后不再转发事件
     private boolean closed;
+    // 宠物右键菜单，调用 showPetMenu 后创建
+    private PetMenuPopup petMenuPopup;
+    // 宠物气泡文字设置窗口
+    private PetBubbleSettingsWindow bubbleSettingsWindow;
+    // 宠物信息窗口
+    private PetInfoWindow petInfoWindow;
 
     // 上一次拖拽事件的屏幕 X 坐标，用于计算本次增量
     private double lastDragScreenX;
@@ -287,6 +294,10 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
      * 打开调试开关时先把事件打印到标准输出。
      */
     private void fire(PetEvent event) {
+        if (petMenuPopup != null
+            && (event instanceof PetEvent.Pressed || event instanceof PetEvent.Wheel)) {
+            petMenuPopup.hide();
+        }
         if (DEBUG_INPUT) {
             System.out.println("[entity-input] " + entity.id() + " " + event);
         }
@@ -396,6 +407,10 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             return;
         }
         debug = value;
+        if (!debug && petInfoWindow != null) {
+            petInfoWindow.close();
+            petInfoWindow = null;
+        }
         redrawDebug();
     }
 
@@ -638,10 +653,63 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     }
 
     /**
-     * 取底层窗口
-     * 底层舞台，用作气泡等子窗口的拥有者
+     * 显示宠物右键菜单
+     * 由宠物基类在右键点击时调用，按当前系统语言渲染菜单并摆在宠物四周
      */
-    Window window() {
+    @Override
+    public void showPetMenu(PetMenuActions actions) {
+        if (closed || actions == null) {
+            return;
+        }
+        if (petMenuPopup == null) {
+            petMenuPopup = new PetMenuPopup();
+        } else {
+            petMenuPopup.hide();
+        }
+        petMenuPopup.show(x(), y(), width(), height(), workArea(), actions, debug);
+    }
+
+    /**
+     * 打开气泡文字设置窗口
+     * 由宠物基类在点击“气泡文字”菜单项时调用，保存结果通过回调交回宠物基类
+     */
+    @Override
+    public void openBubbleSettings(List<String> lines, int probabilityPercent, Consumer<BubbleSettings> onSave) {
+        if (closed) {
+            return;
+        }
+        if (bubbleSettingsWindow != null && bubbleSettingsWindow.isShowing()) {
+            bubbleSettingsWindow.requestFocus();
+            return;
+        }
+        PetBubbleSettingsWindow window = new PetBubbleSettingsWindow();
+        bubbleSettingsWindow = window;
+        window.show(lines, probabilityPercent, onSave);
+    }
+
+    /**
+     * 打开宠物信息窗口
+     * 只有调试模式下才允许显示，由宠物基类在点击“信息”菜单项时调用
+     */
+    @Override
+    public void showPetInfo(PetDescriptor descriptor, PetConfig config, PetStorage storage) {
+        if (closed || !debug) {
+            return;
+        }
+        if (petInfoWindow != null && petInfoWindow.isShowing()) {
+            petInfoWindow.requestFocus();
+            return;
+        }
+        PetInfoWindow window = new PetInfoWindow();
+        petInfoWindow = window;
+        window.show(descriptor, config, storage);
+    }
+
+    /**
+     * 取底层窗口
+     * 底层舞台，用作气泡、右键菜单与设置窗口等子窗口的拥有者
+     */
+    public Window window() {
         return stage;
     }
 
@@ -655,6 +723,18 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             return;
         }
         closed = true;
+        if (petMenuPopup != null) {
+            petMenuPopup.close();
+            petMenuPopup = null;
+        }
+        if (bubbleSettingsWindow != null) {
+            bubbleSettingsWindow.close();
+            bubbleSettingsWindow = null;
+        }
+        if (petInfoWindow != null) {
+            petInfoWindow.close();
+            petInfoWindow = null;
+        }
         Win32Window.release(nativeHandle);
         nativeHandle = 0L;
         session = null;

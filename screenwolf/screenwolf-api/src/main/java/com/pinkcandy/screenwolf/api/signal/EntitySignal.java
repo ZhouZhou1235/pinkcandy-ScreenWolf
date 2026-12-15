@@ -3,9 +3,6 @@ package com.pinkcandy.screenwolf.api.signal;
 /**
  * 实体信号载荷
  *
- * 描述发送信号的实体在屏幕上的身份与位置，作为信号 payload 使用。
- * x、y 为实体窗口左上角的屏幕坐标，width、height 为窗口显示尺寸。
- *
  * @param entityId 实体 id
  * @param kind 实体类型名，pet 或 item
  * @param action 动作名，如 activated、placed、used

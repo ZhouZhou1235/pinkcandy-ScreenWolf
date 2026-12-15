@@ -14,12 +14,7 @@ import java.util.logging.Logger;
 /**
  * 系统输入钩子
  *
- * <p>基于 JNativeHook 的系统级键盘与鼠标监听，把按键、点击、移动事件转发给
- * {@link GlobalInput} 累计。</p>
- *
- * <p>系统钩子依赖本地库，在无桌面会话、权限受限或 Wayland 环境下可能安装失败；
- * 此时 {@link #tryStart(GlobalInput)} 返回 {@code null}，主程序继续运行，
- * 键鼠计数退化为应用窗口内的统计。</p>
+ * <p>基于 JNativeHook 监听全局键鼠事件并转发给全局输入统计。</p>
  */
 final class NativeInputHook implements AutoCloseable {
     // 构造时绑定的输入统计对象，监听器通过构造参数引用它，字段仅作留存

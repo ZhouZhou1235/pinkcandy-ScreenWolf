@@ -2,14 +2,6 @@ package com.pinkcandy.screenwolf.api.signal;
 
 /**
  * 信号名常量
- *
- * 宿主与内置实体约定的信号名称。宿主在实体生命周期节点广播对应信号，内置物品与宠物通过
- * 激活、使用两个信号完成一次互动：
- * <ol>
- *   <li>用户点击可交互物品，物品广播 {@link #ITEM_ACTIVATED}</li>
- *   <li>宠物收到后走到物品旁，播放触摸动画，并向物品定向发送 {@link #ITEM_USED}</li>
- *   <li>物品收到 {@link #ITEM_USED} 后播放使用动画</li>
- * </ol>
  */
 public final class Signals {
 

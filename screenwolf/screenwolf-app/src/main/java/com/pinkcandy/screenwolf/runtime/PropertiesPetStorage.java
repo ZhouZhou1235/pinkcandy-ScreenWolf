@@ -11,16 +11,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * 宠物存档
  *
- * <p>每只宠物一个 {@code save/<id>.properties} 存档，用键值对保存宠物自己的数据。</p>
- *
- * <p>写操作只改内存并把存档标记为脏，由运行时定期或卸载时调用 {@link #flush()}
- * 落盘；落盘先写同目录临时文件再原子替换，避免写到一半崩溃损坏存档。读写方法都做了
- * 同步（部分通过委托 {@link #put(String, String)} 实现），因为宠物线程与关闭流程都
- * 可能触发写入。</p>
+ * <p>以 properties 文件保存键值数据，写入内存后延迟原子落盘。</p>
  */
 final class PropertiesPetStorage implements PetStorage {
     // 存档文件路径 save/<id>.properties
@@ -195,6 +191,15 @@ final class PropertiesPetStorage implements PetStorage {
         if (properties.remove(key) != null) {
             dirty = true;
         }
+    }
+
+    /**
+     * 列出存档键
+     * 返回当前内存存档中存在的全部键
+     */
+    @Override
+    public synchronized Set<String> keys() {
+        return Set.copyOf(properties.stringPropertyNames());
     }
 
     /**

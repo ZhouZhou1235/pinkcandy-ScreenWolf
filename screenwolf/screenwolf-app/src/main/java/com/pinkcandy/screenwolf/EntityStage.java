@@ -150,7 +150,7 @@ final class EntityStage {
                     origin = Lang.t("号码：", "ID: ") + item.id();
                 }
                 Label meta = new Label(
-                    typeText + " · " + origin
+                    typeText + " " + origin
                         + Lang.t(" 版本：", "  Version: ") + item.descriptor().version()
                         + Lang.t(" 作者：", "  Author: ") + author
                 );
@@ -482,7 +482,7 @@ final class EntityStage {
 
     /**
      * 按名称自动排序
-     * 按中文拼音/字母正序排列实体显示名（蓝狗在玩具骨头前），同名时按 id 排序，
+     * 按中文拼音/字母正序排列实体显示名，同名时按 id 排序，
      * 保存顺序并保持选中项
      */
     private void autoSortByName() {

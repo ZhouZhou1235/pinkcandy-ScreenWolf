@@ -20,22 +20,7 @@ import java.util.Random;
 /**
  * 桌面实体基类
  *
- * 宠物与物品的共同基类，统一处理加载、心跳、事件、信号与卸载的完整生命周期，
- * 并把窗口、配置、存储、输入、气泡与信号总线等公共能力封装成受保护的工具方法。
- * <p>子类只需实现少量抽象钩子：
- * <ul>
- *   <li>onConfigure：读取配置参数，在 onInit 之前调用</li>
- *   <li>onInit、onReady：初始化与就绪回调</li>
- *   <li>onTickEntity：每帧回调</li>
- *   <li>onEventEntity：事件回调</li>
- *   <li>onSignalEntity：信号回调，默认转交 onSignal</li>
- *   <li>updateAnimation、desiredAnimation：动画状态机</li>
- *   <li>onUnloadEntity：卸载前回调</li>
- * </ul>
- * 本类同时提供：定时任务 after、every、cancel 与冷却表 cooldown、isReady；一次性动画 playOnce、
- * 动画序列 playSequence；气泡 say、气泡显示；日志 log；随机数 randomInt、chance、pick；
- * 屏幕工作区缓存 screen。全部由心跳驱动，不需要额外线程。
- * <p>生命周期入口 load、tick、event、signal、unload 均为 final，扩展时请覆盖对应钩子。</p>
+ * <p>统一实体生命周期，并提供定时任务、动画、气泡、日志、随机数与屏幕区域等工具方法。</p>
  */
 public abstract class DesktopEntity implements Entity {
 

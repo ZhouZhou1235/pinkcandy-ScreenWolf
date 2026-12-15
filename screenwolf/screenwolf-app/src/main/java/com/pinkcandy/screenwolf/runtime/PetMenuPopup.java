@@ -1,0 +1,308 @@
+package com.pinkcandy.screenwolf.runtime;
+
+import com.pinkcandy.screenwolf.Assets;
+import com.pinkcandy.screenwolf.Lang;
+import com.pinkcandy.screenwolf.api.view.PetMenuActions;
+import com.pinkcandy.screenwolf.api.view.ScreenArea;
+
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
+import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.layout.Background;
+import javafx.scene.layout.BackgroundFill;
+import javafx.scene.layout.Border;
+import javafx.scene.layout.BorderStroke;
+import javafx.scene.layout.BorderStrokeStyle;
+import javafx.scene.layout.BorderWidths;
+import javafx.scene.layout.CornerRadii;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
+import javafx.stage.Popup;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
+import javafx.stage.StageStyle;
+
+import java.util.List;
+
+/**
+ * 宠物右键菜单
+ *
+ * <p>与托盘菜单同样式的弹出菜单，按宠物四周定位，支持多语言与调试模式菜单项过滤。</p>
+ */
+final class PetMenuPopup implements AutoCloseable {
+    // 菜单面板宽度，与托盘菜单一致
+    private static final double MENU_WIDTH = 208;
+    // 单个菜单项高度，与托盘菜单一致
+    private static final double MENU_ITEM_HEIGHT = 42;
+    // 菜单面板内边距
+    private static final double MENU_PADDING = 6;
+    // 菜单边框宽度
+    private static final double MENU_BORDER = 1;
+    // 菜单与宠物、屏幕边缘之间保留的间距
+    private static final double SCREEN_MARGIN = 8;
+
+    // 菜单字体，与托盘菜单一致
+    private static final String MENU_FONT = "Microsoft YaHei UI";
+    // 菜单文字颜色，与托盘菜单一致
+    private static final Color MENU_TEXT = Color.web("#183E8B");
+    // 菜单边框颜色，与托盘菜单一致
+    private static final Color MENU_BORDER_COLOR = Color.web("#EBDB8C");
+    // 菜单项悬停时的背景，与托盘菜单一致
+    private static final Background MENU_HOVER = new Background(
+        new BackgroundFill(Color.web("#175CE6", 0.10), new CornerRadii(6), Insets.EMPTY)
+    );
+
+    // 与托盘菜单相同的弹出层
+    private final Popup popup = new Popup();
+    // 菜单根面板
+    private final VBox panel = new VBox();
+    // 弹出层当前使用的隐藏所有者窗口
+    private Stage popupOwner;
+
+    /**
+     * 创建宠物右键菜单
+     * 按托盘菜单样式构建面板，并启用自动隐藏与 Esc 收起
+     */
+    PetMenuPopup() {
+        panel.setPadding(new Insets(MENU_PADDING));
+        panel.setBackground(new Background(
+            new BackgroundFill(Color.WHITE, new CornerRadii(10), Insets.EMPTY)
+        ));
+        panel.setBorder(new Border(new BorderStroke(
+            MENU_BORDER_COLOR,
+            BorderStrokeStyle.SOLID,
+            new CornerRadii(10),
+            new BorderWidths(MENU_BORDER)
+        )));
+        panel.setStyle("-fx-font-family: '" + MENU_FONT + "'; -fx-font-size: 14px;");
+        panel.setFocusTraversable(true);
+
+        popup.setAutoHide(true);
+        popup.setHideOnEscape(true);
+        popup.setAutoFix(false);
+        popup.getContent().add(panel);
+        popup.setOnHidden(event -> {
+            if (!popup.isShowing()) {
+                closeOwnerLater();
+            }
+        });
+    }
+
+    /**
+     * 显示宠物菜单
+     * 使用当前系统语言生成菜单项，调试模式下才包含“信息”，并在宠物四周选择能完整显示的位置
+     */
+    void show(
+        double petX,
+        double petY,
+        double petWidth,
+        double petHeight,
+        ScreenArea workArea,
+        PetMenuActions actions,
+        boolean debug
+    ) {
+        if (actions == null) {
+            return;
+        }
+        if (popup.isShowing()) {
+            popup.hide();
+        }
+        if (popupOwner != null) {
+            Stage stale = popupOwner;
+            popupOwner = null;
+            stale.close();
+        }
+
+        panel.getChildren().clear();
+        panel.getChildren().add(createRow(Lang.t("跟随我", "Follow me"), actions::toggleFollow));
+        panel.getChildren().add(createRow(Lang.t("气泡文字", "Bubble text"), actions::openBubbleSettings));
+        int itemCount = 2;
+        if (debug) {
+            panel.getChildren().add(createRow(Lang.t("信息", "Info"), actions::openInfo));
+            itemCount = 3;
+        }
+        double height = MENU_ITEM_HEIGHT * itemCount + MENU_PADDING * 2 + MENU_BORDER * 2;
+        panel.setMinSize(MENU_WIDTH, height);
+        panel.setPrefSize(MENU_WIDTH, height);
+        panel.setMaxSize(MENU_WIDTH, height);
+
+        double[] position = positionAround(petX, petY, petWidth, petHeight, workArea, MENU_WIDTH, height);
+        Stage owner = createOwner();
+        popupOwner = owner;
+        try {
+            popup.show(owner, position[0], position[1]);
+            panel.requestFocus();
+        } catch (RuntimeException error) {
+            popupOwner = null;
+            owner.close();
+        }
+    }
+
+    /**
+     * 创建隐藏所有者窗口
+     * 与托盘菜单相同，使用移出屏幕的 1×1 工具窗口，并设置应用图标
+     */
+    private static Stage createOwner() {
+        Stage owner = new Stage(StageStyle.UTILITY);
+        Assets.applyIcon(owner);
+        owner.setTitle(Lang.t("宠物菜单", "Pet menu"));
+        owner.setScene(new Scene(new StackPane(), 1, 1));
+        owner.setX(-10000);
+        owner.setY(-10000);
+        owner.setOpacity(0.01);
+        owner.show();
+        return owner;
+    }
+
+    /**
+     * 计算菜单位置
+     * 依次尝试正下方、正上方、右侧、左侧，返回第一个能完整放进工作区的位置；
+     * 四周都放不下时退化为正下方并夹紧到工作区边界
+     */
+    private static double[] positionAround(
+        double petX,
+        double petY,
+        double petWidth,
+        double petHeight,
+        ScreenArea workArea,
+        double menuWidth,
+        double menuHeight
+    ) {
+        double minX;
+        double minY;
+        double maxX;
+        double maxY;
+        if (workArea != null && !workArea.isEmpty()) {
+            minX = workArea.x();
+            minY = workArea.y();
+            maxX = workArea.maxX();
+            maxY = workArea.maxY();
+        } else {
+            Rectangle2D bounds = screenBoundsAt(petX + petWidth / 2.0, petY + petHeight / 2.0);
+            minX = bounds.getMinX();
+            minY = bounds.getMinY();
+            maxX = bounds.getMaxX();
+            maxY = bounds.getMaxY();
+        }
+
+        double margin = SCREEN_MARGIN;
+        double centeredX = petX + (petWidth - menuWidth) / 2.0;
+        double centeredY = petY + (petHeight - menuHeight) / 2.0;
+        double belowY = petY + petHeight + margin;
+        double aboveY = petY - menuHeight - margin;
+        double rightX = petX + petWidth + margin;
+        double leftX = petX - menuWidth - margin;
+
+        double clampedBelowX = clamp(centeredX, minX, maxX - menuWidth);
+        double clampedSideY = clamp(centeredY, minY, maxY - menuHeight);
+
+        if (belowY >= minY && belowY + menuHeight <= maxY) {
+            return new double[] {clampedBelowX, belowY};
+        }
+        if (aboveY >= minY && aboveY + menuHeight <= maxY) {
+            return new double[] {clampedBelowX, aboveY};
+        }
+        if (rightX >= minX && rightX + menuWidth <= maxX) {
+            return new double[] {rightX, clampedSideY};
+        }
+        if (leftX >= minX && leftX + menuWidth <= maxX) {
+            return new double[] {leftX, clampedSideY};
+        }
+        double fallbackY = belowY + menuHeight <= maxY ? belowY : aboveY;
+        return new double[] {
+            clampedBelowX,
+            clamp(fallbackY, minY, maxY - menuHeight)
+        };
+    }
+
+    /**
+     * 把数值限制在给定上下界之间
+     */
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(value, max));
+    }
+
+    /**
+     * 查询屏幕可视区域
+     * 定位坐标所在屏幕，找不到时退回主屏幕
+     */
+    private static Rectangle2D screenBoundsAt(double x, double y) {
+        List<Screen> screens = Screen.getScreensForRectangle(x, y, 1, 1);
+        Screen screen = screens.isEmpty() ? Screen.getPrimary() : screens.get(0);
+        return screen.getVisualBounds();
+    }
+
+    /**
+     * 延后关闭所有者窗口，避免在弹出层事件中直接关闭引发异常
+     */
+    private void closeOwnerLater() {
+        Stage owner = popupOwner;
+        popupOwner = null;
+        if (owner != null) {
+            Platform.runLater(owner::close);
+        }
+    }
+
+    /**
+     * 判断菜单是否显示中
+     */
+    boolean isShowing() {
+        return popup.isShowing();
+    }
+
+    /**
+     * 隐藏菜单
+     */
+    void hide() {
+        if (popup.isShowing()) {
+            popup.hide();
+        }
+    }
+
+    /**
+     * 关闭菜单并释放所有者窗口
+     */
+    @Override
+    public void close() {
+        hide();
+        Stage owner = popupOwner;
+        popupOwner = null;
+        if (owner != null) {
+            owner.close();
+        }
+    }
+
+    /**
+     * 创建单个菜单项
+     * 使用与托盘菜单相同的字体、内边距、悬停高亮与点击行为
+     */
+    private Label createRow(String text, Runnable action) {
+        Label row = new Label(text);
+        row.setMinWidth(0);
+        row.setMaxWidth(Double.MAX_VALUE);
+        row.setMinHeight(MENU_ITEM_HEIGHT);
+        row.setPrefHeight(MENU_ITEM_HEIGHT);
+        row.setMaxHeight(MENU_ITEM_HEIGHT);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(0, 14, 0, 14));
+        row.setFont(Font.font(MENU_FONT, 14));
+        row.setTextFill(MENU_TEXT);
+        row.setCursor(Cursor.HAND);
+        row.setFocusTraversable(false);
+        row.setOnMouseEntered(event -> row.setBackground(MENU_HOVER));
+        row.setOnMouseExited(event -> row.setBackground(Background.EMPTY));
+        row.setOnMouseClicked(event -> {
+            hide();
+            if (action != null) {
+                Platform.runLater(action);
+            }
+        });
+        return row;
+    }
+}

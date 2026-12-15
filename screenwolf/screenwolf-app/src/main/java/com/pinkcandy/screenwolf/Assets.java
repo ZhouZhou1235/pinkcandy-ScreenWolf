@@ -23,7 +23,7 @@ import java.io.InputStream;
  * 统一处理 classpath 资源、窗口图标、图标着色与托盘图标。
  * <p>加载失败时静默返回 null 或绘制占位图，避免资源缺失中断启动。</p>
  */
-final class Assets {
+public final class Assets {
     /**
      * 创建实例
      * 私有构造方法，该类型只提供静态工具方法
@@ -51,7 +51,7 @@ final class Assets {
      * 设置窗口图标
      * 为窗口添加应用图标，图标缺失时保持原样
      */
-    static void applyIcon(Stage stage) {
+    public static void applyIcon(Stage stage) {
         Image icon = load("/images/icon.png");
         if (icon != null) {
             stage.getIcons().add(icon);

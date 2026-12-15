@@ -17,16 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Windows 窗口辅助
  *
- * <p>实体窗口是置顶的透明无边框窗口，如果按普通窗口处理，显示或点击时会被系统激活并抢走键盘焦点，
- * 导致用户无法在其他程序中打字；反复把窗口置前还会造成窗口闪烁。本类通过 JDK 的 Foreign Function
- * &amp; Memory API 直接调用 user32，实现两件事：</p>
- * <ul>
- *   <li>给实体窗口加上 WS_EX_NOACTIVATE 与 WS_EX_TOOLWINDOW 扩展样式，使它显示或被点击时都不激活、
- *       不进入任务栏与 Alt+Tab 列表</li>
- *   <li>用 SetWindowPos 的 SWP_NOACTIVATE 重新排列实体窗口的层叠顺序，不触发焦点变化，因此不会闪烁</li>
- * </ul>
- *
- * <p>非 Windows 平台或本地调用失败时所有方法安全降级：找不到句柄返回 0，调用方回退到 JavaFX 的常规做法。</p>
+ * <p>通过 user32 设置实体窗口的不激活样式并按不激活方式调整层叠顺序，非 Windows 平台安全降级。</p>
  */
 final class Win32Window {
     // 窗口扩展样式索引

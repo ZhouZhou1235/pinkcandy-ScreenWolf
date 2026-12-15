@@ -22,13 +22,7 @@ import java.util.function.Consumer;
 /**
  * 实体会话基类
  *
- * <p>一个桌面实体的运行时：把 API 上下文（配置、存档、输入、视图、信号总线）、精灵窗口、气泡和
- * 事件派发粘合在一起，并保证实体代码始终在它自己的类加载器下执行。宠物会话与物品会话
- * 继承本类并收窄描述符与视图类型。</p>
- *
- * <p>实体抛出的异常只记录不外抛，避免拖垮主程序；{@link #close()} 之后 tick 与 dispatch
- * 直接返回，不再打扰已卸载的实体。会话不负责关闭 {@link LoadedEntity}，它由运行时或目录统一持有，
- * 这样物品从桌面移除后仍可凭同一份加载数据再次放置。</p>
+ * <p>连接实体上下文、窗口、气泡与事件派发，并隔离实体异常。</p>
  */
 abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable {
     // 已加载的实体，持有描述、类加载器与帧数据

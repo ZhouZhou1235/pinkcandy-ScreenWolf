@@ -131,7 +131,7 @@ public final class EntityDirectory {
 
     /**
      * 按名称排序
-     * 使用中文排序规则，按拼音字母正序排列（如“蓝狗”在“玩具骨头”前），
+     * 使用中文排序规则，按拼音字母正序排列。
      * 名称相同时再按实体 id 忽略大小写排序
      */
     public static void sortByName(List<LoadedEntity> entities) {

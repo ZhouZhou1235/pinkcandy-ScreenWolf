@@ -15,15 +15,7 @@ import java.util.regex.Pattern;
 /**
  * 物品描述
  *
- * 由 item.properties 解析得到的物品元数据，字段含义与宠物描述一致，并增加物品专属信息：
- * <ul>
- *   <li>defaultScale：建议的初始缩放比例，小于等于 0 时按 1 处理</li>
- *   <li>defaultSpeed：默认播放速度倍率，小于等于 0 时按 1 处理</li>
- *   <li>defaultEnabled：默认是否放置到桌面</li>
- *   <li>layer：渲染层，BACKGROUND 为背景物品（如狗窝），OVERLAY 为覆盖物品（如玩具骨头）</li>
- *   <li>interactive：是否响应指针点击，为 false 时仅作装饰</li>
- * </ul>
- * 物品不允许声明为 PET 层，宠物层由宿主固定给宠物使用。
+ * <p>item.properties 解析得到的物品元数据，包含层级与交互开关。</p>
  */
 public record ItemDescriptor(
     String id,

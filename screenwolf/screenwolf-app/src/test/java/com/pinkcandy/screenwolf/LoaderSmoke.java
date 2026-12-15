@@ -89,8 +89,8 @@ public final class LoaderSmoke {
         for (String animation : new String[]{"default", "focus", "special", "press", "touch", "rest", "move"}) {
             check(descriptor.animations().containsKey(animation), "应包含 " + animation + " 动画");
         }
-        check(descriptor.mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
-        check(blue.petDescriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
+        check(descriptor.mainClass().equals("com.pinkcandy.screenwolf.bulitin.SkyblueHound"), "蓝狗应使用专属入口类");
+        check(blue.petDescriptor().mainClass().equals("com.pinkcandy.screenwolf.bulitin.SkyblueHound"), "蓝狗应使用专属入口类");
         check(loaded.frameWidth() == 64 && loaded.frameHeight() == 64, "帧尺寸应为 64x64");
         check(loaded.frames("default").size() == 9, "蓝狗 default 应有 9 帧");
         check(loaded.icon().length > 0, "应包含图标");
@@ -160,7 +160,7 @@ public final class LoaderSmoke {
         check(boneDescriptor.kind() == EntityKind.ITEM, "物品描述类型应为 ITEM");
         check(boneDescriptor.layer() == EntityLayer.OVERLAY, "玩具骨头应位于覆盖层");
         check(boneDescriptor.interactive(), "玩具骨头应可交互");
-        check(boneDescriptor.mainClass().equals(PetApi.DEFAULT_ITEM_CLASS), "玩具骨头应为纯数据物品");
+        check(boneDescriptor.mainClass().equals("com.pinkcandy.screenwolf.bulitin.ToyBoneItem"), "玩具骨头应使用专属入口类");
         check(boneDescriptor.animations().containsKey("default") && boneDescriptor.animations().containsKey("use"),
             "玩具骨头应包含 default 与 use 动画");
         check(bone.frames("default").size() == 4, "玩具骨头 default 应有 4 帧");

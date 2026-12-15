@@ -11,16 +11,7 @@ import java.util.function.BooleanSupplier;
 /**
  * 全局输入
  *
- * <p>累计键盘与鼠标按下次数、记录最近活动时间并轮询鼠标位置，
- * 供宠物判断主人是否正在使用电脑。</p>
- *
- * <p>优先通过 {@link NativeInputHook} 安装系统级钩子；钩子不可用
- * （无桌面会话、权限受限、Wayland 等）时 {@link #nativeAvailable()} 返回
- * {@code false}，此时只统计应用窗口内的事件，宠物仍可正常互动，但计数不再是
- * 全局的。</p>
- *
- * <p>计数与时间戳使用原子类型或 volatile，因为系统钩子回调线程与 JavaFX
- * 线程会并发读写。</p>
+ * <p>统计键鼠按键次数、空闲时间与指针位置；系统钩子不可用时退化为应用内统计。</p>
  */
 public final class GlobalInput implements AutoCloseable {
     // 键盘按下累计次数，系统钩子与应用内兜底都计入这里

@@ -14,21 +14,7 @@ import java.util.regex.Pattern;
 /**
  * 宠物描述
  *
- * 由 pet.properties 解析得到的宠物元数据，实现通用实体描述并固定类型为 PET
- * <ul>
- *   <li>id：宠物唯一标识，只能是字母、数字、下划线、点和横线</li>
- *   <li>name：宠物显示名</li>
- *   <li>version：实体版本号，由宿主统一填写为系统版本</li>
- *   <li>author：作者</li>
- *   <li>description：简介</li>
- *   <li>mainClass：入口类名，为空时使用内置的 BasicPet</li>
- *   <li>defaultScale：建议的初始缩放比例，小于等于 0 时按 1 处理</li>
- *   <li>defaultSpeed：默认播放速度倍率，小于等于 0 时按 1 处理</li>
- *   <li>defaultEnabled：默认是否启用</li>
- *   <li>defaultAnimation：默认的待机动画名，留空时取动画表的第一项</li>
- *   <li>animations：动画名到动画片段的只读映射，保持声明顺序</li>
- *   <li>source：宠物 jar 的路径，内置宠物为 null</li>
- * </ul>
+ * <p>pet.properties 解析得到的宠物元数据。</p>
  */
 public record PetDescriptor(
     String id,

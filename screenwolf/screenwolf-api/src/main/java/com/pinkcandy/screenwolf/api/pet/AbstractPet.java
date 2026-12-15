@@ -5,30 +5,22 @@ import com.pinkcandy.screenwolf.api.entity.DesktopEntity;
 import com.pinkcandy.screenwolf.api.entity.EntityLayer;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.input.InputSnapshot;
-import com.pinkcandy.screenwolf.api.signal.EntitySignal;
 import com.pinkcandy.screenwolf.api.signal.Signal;
 import com.pinkcandy.screenwolf.api.signal.SignalBus;
-import com.pinkcandy.screenwolf.api.signal.Signals;
+import com.pinkcandy.screenwolf.api.storage.PetStorage;
 import com.pinkcandy.screenwolf.api.util.ShakeDetector;
 import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 桌宠基类
  *
- * 继承桌面实体基类 DesktopEntity，在通用生命周期之上提供宠物专属能力
- * <p>子类只需覆盖感兴趣的回调，即可获得以下内置能力：
- * <ul>
- * <li>动画状态机：空闲、悬停、拖拽、眩晕、触摸、行走与休息状态的自动切换</li>
- * <li>指针互动：按住主键拖拽窗口、长按与双击识别、快速摇晃触发眩晕</li>
- * <li>自动运动：定时行走、跟随指针与躲避指针，移动范围始终限制在屏幕工作区内</li>
- * <li>物品互动：收到物品激活信号后自动走到物品旁，播放触摸动画并回发使用信号</li>
- * <li>环境感知：时间段切换、屏幕区域变化以及用户空闲与回归的通知</li>
- * </ul>
- * 生命周期方法 onLoad、onTick、onEvent、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子；
- * 定时器、冷却、一次性动画、气泡与随机数等工具由 DesktopEntity 提供
+ * <p>提供动画状态机、指针互动、移动、休息与环境感知等通用能力；
+ * 物品互动、跟随我、气泡、右键菜单等可选玩法通过 {@link PetFeature} 组件组合。</p>
  */
 public abstract class AbstractPet extends DesktopEntity implements Pet {
     /**
@@ -123,31 +115,16 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     private boolean facePointerEnabled;
     // 用户无操作多久后进入休息动画，单位纳秒
     private long restAfterNanos;
+    // 是否正在休息；进入休息后只由点击、键盘等主动操作唤醒，鼠标移动或悬停不会清除
+    private boolean resting;
+    // 上一次从休息中被唤醒的时刻，单位纳秒，用于避免唤醒后因旧的空闲时长立刻再次入睡
+    private long lastRestWakeNanos;
     // 眩晕持续时间，单位纳秒
     private long dizzyNanos;
     // 触摸动画持续时间，单位纳秒
     private long touchNanos;
     // 自动转向的最小间隔，单位纳秒
     private long facingIntervalNanos;
-
-    // 是否启用物品互动，来自 behavior.interactItems 配置
-    private boolean interactItemsEnabled;
-    // 走向物品的速度，单位像素每秒
-    private double itemInteractSpeed;
-    // 允许走向物品的最远距离，超出后忽略激活信号
-    private double itemInteractRange;
-    // 同一个物品的使用冷却，单位毫秒
-    private long itemCooldownMillis;
-    // 到达物品旁后至少保持朝向物品的时长，单位纳秒
-    private long itemFacingLingerNanos;
-    // 移动中的物品中心与宠物中心距离小于等于该值时立即触发互动，单位像素
-    private double itemCatchDistance;
-    // 正在前往使用的物品 id，为空表示没有待完成的物品互动
-    private String pendingItemId;
-    // 等待互动的物品中心横坐标，用于朝向
-    private double pendingItemX;
-    // 物品互动期间锁定朝向的截止时刻，纳秒时间戳；Long.MAX_VALUE 表示正在前往物品途中
-    private long itemFacingUntilNanos;
 
     // 长按判定阈值，单位毫秒
     private long longPressMillis;
@@ -169,6 +146,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     private long lastEnvironmentNanos;
     // 上一次记录的时间段
     private TimePeriod lastTimePeriod;
+
+    // 组合装配的能力组件
+    private final List<PetFeature> features = new ArrayList<>();
 
     // 是否正在执行定时行走
     private boolean moving;
@@ -194,6 +174,106 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     private boolean avoiding;
     // 触发躲避的距离阈值
     private double avoidDistance;
+
+    /**
+     * 装配能力组件
+     * 在宠物构造阶段调用，把跟随、气泡、菜单、物品互动等可选能力加入本宠物；
+     * 组件会立即绑定本宠物，并在之后的生命周期、事件、信号与动画决策中按装配顺序参与
+     */
+    protected final void addFeature(PetFeature feature) {
+        if (feature == null) {
+            return;
+        }
+        feature.attach(this);
+        features.add(feature);
+    }
+
+    /**
+     * 通知能力组件物品互动完成
+     * 由物品互动组件在发出 item.used 后调用，让气泡等组件可以响应
+     */
+    protected final void notifyItemInteracted(String itemId) {
+        for (PetFeature feature : features) {
+            feature.onItemInteracted(itemId);
+        }
+    }
+
+    /**
+     * 获取配置供能力组件使用
+     */
+    protected final PetConfig featureConfig() {
+        return config();
+    }
+
+    /**
+     * 获取存档供能力组件使用
+     */
+    protected final PetStorage featureStorage() {
+        return storage();
+    }
+
+    /**
+     * 获取输入快照供能力组件使用
+     */
+    protected final InputSnapshot featureInput() {
+        return input();
+    }
+
+    /**
+     * 获取信号总线供能力组件使用
+     */
+    protected final SignalBus featureSignals() {
+        return signals();
+    }
+
+    /**
+     * 获取实体标识供能力组件使用
+     */
+    protected final String featureId() {
+        return id();
+    }
+
+    /**
+     * 输出日志供能力组件使用
+     */
+    protected final void featureLog(String message) {
+        log(message);
+    }
+
+    /**
+     * 判断冷却供能力组件使用
+     */
+    protected final boolean featureCooldown(String key, long millis) {
+        return cooldown(key, millis);
+    }
+
+    /**
+     * 判断冷却是否结束供能力组件使用
+     */
+    protected final boolean featureReady(String key) {
+        return isReady(key);
+    }
+
+    /**
+     * 按概率返回真假供能力组件使用
+     */
+    protected final boolean featureChance(double probability) {
+        return chance(probability);
+    }
+
+    /**
+     * 生成随机整数供能力组件使用
+     */
+    protected final int featureRandomInt(int min, int max) {
+        return randomInt(min, max);
+    }
+
+    /**
+     * 显示气泡供能力组件使用
+     */
+    protected final void featureShowBubble(String text, long millis) {
+        showBubble(text, millis);
+    }
 
     /**
      * 获取宠物上下文
@@ -233,7 +313,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 读取配置
-     * 在基类上下文就绪后调用，初始化行为参数、环境快照并订阅物品信号
+     * 在基类上下文就绪后调用，初始化行为参数与环境快照
      */
     @Override
     protected void onConfigure() {
@@ -252,13 +332,6 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         this.dragShake = new ShakeDetector(amplitude, reversals, windowMillis);
         this.hoverShake = new ShakeDetector(Math.max(16, amplitude * 0.75), reversals, windowMillis);
 
-        this.interactItemsEnabled = config.getBoolean("behavior.interactItems", true);
-        this.itemInteractSpeed = Math.max(12.0, config.getDouble("behavior.itemInteractSpeed", 600.0));
-        this.itemInteractRange = Math.max(0.0, config.getDouble("behavior.itemInteractRange", 600.0));
-        this.itemCooldownMillis = Math.max(0L, (long) (config.getDouble("behavior.itemCooldownSeconds", 1.5) * 1000));
-        this.itemFacingLingerNanos = secondsToNanos(config.getDouble("behavior.itemFacingSeconds", 2.0));
-        this.itemCatchDistance = Math.max(0.0, config.getDouble("behavior.itemCatchDistance", 72.0));
-
         // 投掷行为：默认允许，使用比物品更高的摩擦减速度让宠物滑行更短
         this.throwable = config.getBoolean("behavior.throwable", true);
         this.throwFriction = Math.max(1.0, config.getDouble("behavior.throwFriction", 4200.0));
@@ -269,18 +342,13 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
         long now = input().nowNanos();
         this.lastEnvironmentNanos = now;
+        this.lastRestWakeNanos = now;
         ScreenArea initialScreen = view().workArea();
         this.cachedScreen = initialScreen == null ? ScreenArea.EMPTY : initialScreen;
         this.lastTimePeriod = timePeriod();
 
-        // 订阅物品信号，订阅会在卸载时由基类统一清理
-        if (interactItemsEnabled) {
-            SignalBus bus = signals();
-            bus.subscribe(Signals.ITEM_ACTIVATED, this::onItemActivatedSignal);
-            bus.subscribe(Signals.ITEM_LANDED, this::onItemActivatedSignal);
-            bus.subscribe(Signals.ITEM_MOVING, this::onItemMovingSignal);
-            bus.subscribe(Signals.ITEM_GRABBED, this::onItemGrabbedSignal);
-            bus.subscribe(Signals.ITEM_REMOVED, this::onItemRemovedSignal);
+        for (PetFeature feature : features) {
+            feature.onConfigure();
         }
     }
 
@@ -313,6 +381,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         updateMotion(now, deltaNanos);
         updateEnvironment(now);
         updateAnimation(now);
+        for (PetFeature feature : features) {
+            feature.onTick(deltaNanos, now);
+        }
         onTickPet(deltaNanos);
     }
 
@@ -359,23 +430,26 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 卸载前处理
-     * 清除未完成的物品互动，再调用 onUnloadPet
+     * 停止投掷滑动并调用 onUnloadPet
      */
     @Override
     protected void onUnloadEntity() {
-        pendingItemId = null;
-        itemFacingUntilNanos = 0L;
+        for (PetFeature feature : features) {
+            feature.onUnload();
+        }
         stopSliding();
         onUnloadPet();
     }
 
     /**
      * 处理信号
-     * 先处理内置物品互动信号，再交给 onSignal 钩子
+     * 先通知能力组件，再交给 onSignal 钩子
      */
     @Override
     protected void onSignalEntity(Signal signal) {
-        handleInteractionSignal(signal);
+        for (PetFeature feature : features) {
+            feature.onSignal(signal);
+        }
         onSignal(signal);
     }
 
@@ -437,6 +511,10 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      */
     protected void onPointerEntered(PetEvent.PointerEntered event) {
         pointerInside = true;
+        // 休息中鼠标移入或悬停都不唤醒
+        if (resting) {
+            return;
+        }
         if (!isFacingLocked(input().nowNanos())) {
             faceTo(event.x());
         }
@@ -457,6 +535,10 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 未处于拖拽时转向，并检测悬停抖动以触发眩晕
      */
     protected void onPointerMoved(PetEvent.PointerMoved event) {
+        // 休息中移动鼠标不转向、不触发悬停摇晃，保持睡眠状态
+        if (resting) {
+            return;
+        }
         // 自行移动或正在与物品互动时保持当前朝向，不跟随鼠标翻转
         if (!dragging && !isFacingLocked(input().nowNanos())) {
             faceTo(event.x());
@@ -475,10 +557,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             return;
         }
         long now = input().nowNanos();
+        wakeFromRest();
         pressed = true;
         dragging = true;
-        pendingItemId = null;
-        itemFacingUntilNanos = 0L;
         stopMoving();
         grabOffsetX = event.x() - view().x();
         grabOffsetY = event.y() - view().y();
@@ -496,6 +577,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         suppressNextClick = false;
         onDragStarted(event);
         play(animationDrag());
+        for (PetFeature feature : features) {
+            feature.onPressed(event);
+        }
     }
 
     /**
@@ -533,6 +617,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             startThrow(releaseVelocityX, releaseVelocityY);
         }
         updateAnimation(now);
+        for (PetFeature feature : features) {
+            feature.onReleased(event);
+        }
     }
 
     /**
@@ -565,6 +652,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (dragShake.accept(event.x(), input().nowNanos())) {
             onShaken(new PetEvent.Shaken(true));
         }
+        for (PetFeature feature : features) {
+            feature.onDragged(event);
+        }
     }
 
     /**
@@ -573,6 +663,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      */
     protected void onWheel(PetEvent.Wheel event) {
         touch();
+        for (PetFeature feature : features) {
+            feature.onWheel(event);
+        }
     }
 
     /**
@@ -586,11 +679,17 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         touch();
         if (event.clickCount() >= 2) {
             onDoubleClick(event);
+            for (PetFeature feature : features) {
+                feature.onClicked(event);
+            }
             return;
         }
         double localX = localX(event.x());
         double localY = localY(event.y());
         onHitArea(hitArea(localX, localY), event, localX, localY);
+        for (PetFeature feature : features) {
+            feature.onClicked(event);
+        }
     }
 
     /**
@@ -620,6 +719,9 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      */
     protected void onLongPress(PetEvent.Released event, long heldMillis) {
         touch();
+        for (PetFeature feature : features) {
+            feature.onLongPress(event, heldMillis);
+        }
     }
 
     /**
@@ -638,7 +740,6 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 处理时段变化
-     * 例如从白天进入夜晚
      */
     protected void onTimePeriodChanged(TimePeriod period) {
     }
@@ -737,7 +838,8 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 推导目标动画
-     * 按优先级选择当前应播放的动画：一次性动画、眩晕、拖拽、触摸、行走、悬停、休息，最后回落到空闲
+     * 按优先级选择当前应播放的动画：一次性动画、眩晕、拖拽、触摸、行走、休息、悬停，最后回落到空闲；
+     * 休息一旦进入就会保持，直到被点击、键盘等主动操作唤醒，鼠标移动和悬停不会打断休息
      */
     @Override
     protected String desiredAnimation(long nowNanos) {
@@ -750,19 +852,51 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (dragging) {
             return animationDrag();
         }
+        for (PetFeature feature : features) {
+            String animation = feature.desiredAnimation(nowNanos);
+            if (animation != null) {
+                return animation;
+            }
+        }
         if (nowNanos < touchUntilNanos) {
             return animationTouch();
         }
         if (isMoving()) {
             return animationWalk();
         }
+        if (resting) {
+            return animationRest();
+        }
+        if (restDue()) {
+            resting = true;
+            return animationRest();
+        }
         if (pointerInside) {
             return animationFocus();
         }
-        if (idleMillis() >= restAfterNanos / 1_000_000L) {
-            return animationRest();
-        }
         return animationIdle();
+    }
+
+    /**
+     * 判断是否该进入休息
+     * 用户空闲达到配置阈值，并且距离上一次被唤醒也已满同样时长；
+     * 后者避免鼠标移动重置空闲计时后，唤醒事件还没刷新输入快照时宠物立刻又睡回去
+     */
+    private boolean restDue() {
+        return idleMillis() >= restAfterNanos / 1_000_000L
+            && input().nowNanos() - lastRestWakeNanos >= restAfterNanos;
+    }
+
+    /**
+     * 从休息中唤醒
+     * 清除休息状态并重新开始休息计时；鼠标移动不会调用，点击、滚轮、拖拽、物品互动与键盘活动会调用
+     */
+    protected final void wakeFromRest() {
+        if (!resting) {
+            return;
+        }
+        resting = false;
+        lastRestWakeNanos = input().nowNanos();
     }
 
     /**
@@ -774,15 +908,17 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (now < dizzyUntilNanos) {
             return;
         }
+        wakeFromRest();
         dizzyUntilNanos = now + dizzyNanos;
         play(animationDizzy());
     }
 
     /**
      * 触发触摸反应
-     * 更新结束时刻并播放触摸动画
+     * 唤醒休息中的宠物，更新结束时刻并播放触摸动画
      */
     protected void touch() {
+        wakeFromRest();
         touchUntilNanos = input().nowNanos() + touchNanos;
         play(animationTouch());
     }
@@ -801,7 +937,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 仅在启用自动朝向时生效，让宠物面向当前指针
      */
     protected void facePointer() {
-        if (facePointerEnabled && !isFacingLocked(input().nowNanos())) {
+        if (facePointerEnabled && !resting && !isFacingLocked(input().nowNanos())) {
             faceTo(input().pointerX());
         }
     }
@@ -811,7 +947,33 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 宠物自行移动、正在前往物品或正在使用物品时，朝向由移动与互动逻辑决定，不跟随鼠标翻转
      */
     protected final boolean isFacingLocked(long nowNanos) {
-        return isMoving() || pendingItemId != null || nowNanos < itemFacingUntilNanos;
+        if (isMoving()) {
+            return true;
+        }
+        for (PetFeature feature : features) {
+            if (feature.facingLocked(nowNanos)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 获取触摸动画结束时刻
+     * 供需要对齐触摸与互动停留时长的子类读取
+     */
+    protected final long touchUntilNanos() {
+        return touchUntilNanos;
+    }
+
+    /**
+     * 行走结束回调
+     * 定时行走到达目标点时通知能力组件
+     */
+    protected void onWalkFinished(long nowNanos) {
+        for (PetFeature feature : features) {
+            feature.onWalkFinished(nowNanos);
+        }
     }
 
     /**
@@ -868,6 +1030,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 在指定时长内线性走向目标点，时长不大于零时直接瞬移，终点被约束在屏幕工作区内
      */
     protected void walkTo(double targetX, double targetY, long durationMillis) {
+        wakeFromRest();
         stopSliding();
         ScreenArea area = screen();
         if (!area.isEmpty()) {
@@ -932,6 +1095,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 切换到跟随模式，与指针保持指定距离并按给定速度靠近
      */
     protected void followPointer(double keepDistance, double pixelsPerSecond) {
+        wakeFromRest();
         stopSliding();
         moving = false;
         following = true;
@@ -945,6 +1109,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 切换到躲避模式，指针进入指定距离内时向外退让
      */
     protected void avoidPointer(double distance) {
+        wakeFromRest();
         stopSliding();
         moving = false;
         following = false;
@@ -999,7 +1164,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             if (progress >= 1) {
                 moveToClamped(moveTargetX, moveTargetY);
                 moving = false;
-                finishItemInteraction(now);
+                onWalkFinished(now);
             } else {
                 double x = moveStartX + (moveTargetX - moveStartX) * progress;
                 double y = moveStartY + (moveTargetY - moveStartY) * progress;
@@ -1305,6 +1470,14 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     }
 
     /**
+     * 判断休息中
+     * 是否因用户空闲而进入休息状态，鼠标移动不会结束该状态，点击与键盘活动会唤醒
+     */
+    public final boolean isResting() {
+        return isLoaded() && resting;
+    }
+
+    /**
      * 获取按键累计次数
      * 读取实体累计的按键次数，可从存档恢复并继续增长
      */
@@ -1344,11 +1517,15 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (keys != lastKeyCount) {
             long delta = keys - lastKeyCount;
             lastKeyCount = keys;
+            // 键盘活动会唤醒休息中的宠物
+            wakeFromRest();
             onKeyActivity(new PetEvent.KeyActivity(keys, delta));
         }
         if (mice != lastMouseCount) {
             long delta = mice - lastMouseCount;
             lastMouseCount = mice;
+            // 鼠标按键（点击）活动会唤醒休息中的宠物，单纯移动鼠标不会改变计数
+            wakeFromRest();
             onMouseActivity(new PetEvent.MouseActivity(mice, delta));
         }
     }
@@ -1358,8 +1535,8 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 按配置的间隔朝向指针，拖拽中或关闭该行为时跳过
      */
     private void updateFacing(long now) {
-        // 自行移动或正在与物品互动时朝向由移动与互动逻辑决定，不被鼠标位置覆盖
-        if (!facePointerEnabled || dragging || isFacingLocked(now)) {
+        // 休息中不跟随鼠标转向；自行移动或正在与物品互动时朝向由移动与互动逻辑决定，不被鼠标位置覆盖
+        if (!facePointerEnabled || resting || dragging || isFacingLocked(now)) {
             return;
         }
         if (now - lastFacingNanos < facingIntervalNanos) {
@@ -1377,200 +1554,4 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         return (long) (Math.max(0.0, seconds) * 1_000_000_000L);
     }
 
-    /**
-     * 分发物品互动信号
-     * 物品被点击激活或被抛出后停稳时都尝试靠近互动，物品移除时取消未完成的互动，
-     * 其余信号留给 onSignal 钩子
-     */
-    private void handleInteractionSignal(Signal signal) {
-        if (!interactItemsEnabled || signal == null) {
-            return;
-        }
-        if (Signals.ITEM_ACTIVATED.equals(signal.name()) || Signals.ITEM_LANDED.equals(signal.name())) {
-            onItemActivatedSignal(signal);
-        } else if (Signals.ITEM_MOVING.equals(signal.name())) {
-            onItemMovingSignal(signal);
-        } else if (Signals.ITEM_GRABBED.equals(signal.name())) {
-            onItemGrabbedSignal(signal);
-        } else if (Signals.ITEM_REMOVED.equals(signal.name())) {
-            onItemRemovedSignal(signal);
-        }
-    }
-
-    /**
-     * 处理移动中的物品信号
-     * 进入可互动范围的宠物会朝物品当前位置移动；物品靠近到捕捉距离内时立即触发互动
-     */
-    private void onItemMovingSignal(Signal signal) {
-        if (!interactItemsEnabled || !(signal.payload() instanceof EntitySignal item)) {
-            return;
-        }
-        if (!"item".equals(item.kind()) || item.entityId().equals(id())) {
-            return;
-        }
-        if (dragging || isDizzy()) {
-            return;
-        }
-        // 冷却中或刚被玩家抓取过的物品不响应
-        if (!isReady("item-use:" + item.entityId())) {
-            return;
-        }
-        double petCenterX = view().x() + view().width() / 2.0;
-        double petCenterY = view().y() + view().height() / 2.0;
-        double distance = Math.hypot(item.centerX() - petCenterX, item.centerY() - petCenterY);
-        if (distance > itemInteractRange) {
-            // 物品飞出可互动范围后放弃正在进行的追赶
-            if (item.entityId().equals(pendingItemId)) {
-                pendingItemId = null;
-                itemFacingUntilNanos = 0L;
-                stopMoving();
-            }
-            return;
-        }
-        if (distance <= itemCatchDistance) {
-            catchMovingItem(item);
-        } else {
-            startItemInteraction(item);
-        }
-    }
-
-    /**
-     * 立即与移动中的物品互动
-     * 物品靠近到捕捉距离内时停止移动，朝向物品并播放触摸动画，同时向物品发送使用信号
-     */
-    private void catchMovingItem(EntitySignal item) {
-        long now = input().nowNanos();
-        String itemId = item.entityId();
-        if (cooldown("item-use:" + itemId, itemCooldownMillis)) {
-            return;
-        }
-        pendingItemId = null;
-        stopMoving();
-        faceTo(item.centerX());
-        touch();
-        itemFacingUntilNanos = Math.max(touchUntilNanos, now + itemFacingLingerNanos);
-        sendItemUsed(itemId);
-    }
-
-    /**
-     * 处理物品被点击或拖拽的信号
-     * 宠物正在前往该物品时，玩家按下物品即停止靠近，并暂时忽略该物品随后的激活与落点信号，
-     * 避免松手后的点击或投掷又让宠物立刻重新靠近
-     */
-    private void onItemGrabbedSignal(Signal signal) {
-        if (pendingItemId == null
-            || !(signal.payload() instanceof EntitySignal item)
-            || !"item".equals(item.kind())
-            || !pendingItemId.equals(item.entityId())) {
-            return;
-        }
-        String itemId = pendingItemId;
-        pendingItemId = null;
-        itemFacingUntilNanos = 0L;
-        stopMoving();
-        cooldown("item-use:" + itemId, Math.max(1000L, itemCooldownMillis));
-    }
-
-    /**
-     * 处理物品激活或落点信号
-     * 收到物品被点击激活、被抛出后停稳的广播后，如果物品在可互动距离内就准备走向它
-     */
-    private void onItemActivatedSignal(Signal signal) {
-        if (!interactItemsEnabled || !(signal.payload() instanceof EntitySignal item)) {
-            return;
-        }
-        if (!"item".equals(item.kind()) || item.entityId().equals(id())) {
-            return;
-        }
-        if (dragging || isDizzy()) {
-            return;
-        }
-        // 拖拽、眩晕或正在等待该物品冷却时忽略重复激活
-        if (!isReady("item-use:" + item.entityId())) {
-            return;
-        }
-        startItemInteraction(item);
-    }
-
-    /**
-     * 处理物品移除信号
-     * 正在前往的物品被移除时取消行走
-     */
-    private void onItemRemovedSignal(Signal signal) {
-        if (pendingItemId != null
-            && signal.payload() instanceof EntitySignal item
-            && pendingItemId.equals(item.entityId())) {
-            pendingItemId = null;
-            itemFacingUntilNanos = 0L;
-            stopMoving();
-        }
-    }
-
-    /**
-     * 开始走向物品
-     * 目标位置让宠物中心对准物品中心、脚底对齐物品底边，距离过远时忽略
-     */
-    private void startItemInteraction(EntitySignal item) {
-        double petCenterX = view().x() + view().width() / 2.0;
-        double petCenterY = view().y() + view().height() / 2.0;
-        double distance = Math.hypot(item.centerX() - petCenterX, item.centerY() - petCenterY);
-        if (distance > itemInteractRange) {
-            return;
-        }
-        double targetX = item.centerX() - view().width() / 2.0;
-        double targetY = item.bottom() - view().height();
-        pendingItemId = item.entityId();
-        pendingItemX = item.centerX();
-        // 从出发到互动结束都锁定朝向，途中和停留时都不被鼠标位置翻转
-        itemFacingUntilNanos = Long.MAX_VALUE;
-        faceTo(pendingItemX);
-        walkTo(targetX, targetY, itemInteractSpeed);
-    }
-
-    /**
-     * 完成物品互动
-     * 走到物品旁后清除待办，进入使用冷却，播放触摸反应并向物品定向发送使用信号
-     */
-    private void finishItemInteraction(long now) {
-        String itemId = pendingItemId;
-        pendingItemId = null;
-        if (itemId == null) {
-            itemFacingUntilNanos = 0L;
-            return;
-        }
-        if (cooldown("item-use:" + itemId, itemCooldownMillis)) {
-            itemFacingUntilNanos = 0L;
-            return;
-        }
-        // 到达物品旁后保持移动时面向物品的朝向，直到触摸动画与设定的停留时间结束
-        touch();
-        itemFacingUntilNanos = Math.max(touchUntilNanos, now + itemFacingLingerNanos);
-        sendItemUsed(itemId);
-    }
-
-    /**
-     * 发送使用物品信号
-     * 向物品定向发送包含宠物当前位置的 item.used 信号，并调用互动回调记录日志
-     */
-    private void sendItemUsed(String itemId) {
-        EntitySignal self = new EntitySignal(
-            id(),
-            "pet",
-            "used",
-            view().x(),
-            view().y(),
-            view().width(),
-            view().height()
-        );
-        signals().sendTo(itemId, Signals.ITEM_USED, self);
-        onItemInteracted(itemId);
-        log("与物品互动：" + itemId);
-    }
-
-    /**
-     * 响应物品互动
-     * 宠物走到物品旁并发出使用信号后调用，子类可覆盖以播放额外动画或说话
-     */
-    protected void onItemInteracted(String itemId) {
-    }
 }

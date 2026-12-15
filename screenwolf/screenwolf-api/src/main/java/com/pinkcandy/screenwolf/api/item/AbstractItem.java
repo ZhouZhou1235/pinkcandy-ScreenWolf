@@ -5,25 +5,13 @@ import com.pinkcandy.screenwolf.api.entity.EntityLayer;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.signal.EntitySignal;
 import com.pinkcandy.screenwolf.api.signal.Signal;
-import com.pinkcandy.screenwolf.api.signal.Signals;
 import com.pinkcandy.screenwolf.api.view.ItemView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 
 /**
  * 物品基类
  *
- * 继承桌面实体基类 DesktopEntity，提供带动画精灵的物品所需的内置能力：
- * <ul>
- *   <li>悬停、按下、待机与使用动画的自动切换，使用 item.properties 中的 animation.hover、
- *       animation.press、animation.use 与 item.useSeconds 配置</li>
- *   <li>拖拽移动：按住主键拖动可以把物品摆到桌面任意位置，拖拽后不会误触发点击</li>
- *   <li>投掷滑动：item.throwable=true 的物品松开主键后会按拖动速度滑动并逐渐减速，碰到屏幕边缘即停下，
- *       停稳后广播 item.landed 信号，附近的宠物会靠近互动</li>
- *   <li>点击激活：主键点击可交互物品时广播 item.activated 信号，载荷为物品自己的 EntitySignal</li>
- *   <li>使用反应：收到定向发给自己的 item.used 信号后播放使用动画</li>
- *   <li>装饰模式：interactive=false 时不响应悬停与点击激活，但仍可拖拽摆放</li>
- * </ul>
- * 生命周期方法 onLoad、onTick、onEvent、onSignal、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子。
+ * <p>提供拖拽、投掷滑动、悬停按下动画与通用回调钩子，不包含宠物互动规则。</p>
  */
 public abstract class AbstractItem extends DesktopEntity implements Item {
 
@@ -71,10 +59,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
     private double lastDragX;
     // 上一次拖拽事件的屏幕纵坐标
     private double lastDragY;
-    // 使用动画的结束时刻，纳秒时间戳
-    private long useUntilNanos;
-    // 使用动画的持续时间，单位纳秒
-    private long useMillis;
 
     /**
      * 获取物品上下文
@@ -114,18 +98,16 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
 
     /**
      * 读取配置
-     * 初始化使用动画参数并订阅 item.used 信号
+     * 初始化投掷相关参数
      */
     @Override
     protected void onConfigure() {
-        this.useMillis = Math.max(100L, (long) (config().getDouble("item.useSeconds", 1.4) * 1000));
         this.throwable = config().getBoolean("item.throwable", false);
         this.throwFriction = Math.max(100.0, config().getDouble("item.throwFriction", 1800.0));
         this.throwFactor = clamp(config().getDouble("item.throwFactor", 0.9), 0.0, 2.0);
         this.throwMinSpeed = Math.max(0.0, config().getDouble("item.throwMinSpeed", 220.0));
         this.throwMaxSpeed = Math.max(this.throwMinSpeed, config().getDouble("item.throwMaxSpeed", 1700.0));
         this.throwStopSpeed = Math.max(1.0, config().getDouble("item.throwStopSpeed", 60.0));
-        signals().subscribe(Signals.ITEM_USED, this::onItemUsedSignal);
     }
 
     /**
@@ -191,8 +173,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
             case PetEvent.Pressed e -> {
                 if (e.button() == PetEvent.Button.PRIMARY) {
                     pressed = true;
-                    // 通知正在靠近的宠物停止靠近，玩家点击或拖拽了该物品
-                    signals().broadcast(Signals.ITEM_GRABBED, selfSignal("grabbed"));
                     // 抓住正在滑动的物品会中断滑动
                     sliding = false;
                     slideVelocityX = 0.0;
@@ -229,9 +209,9 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
                     if (dragged) {
                         suppressNextClick = true;
                         boolean launched = throwable && startThrow(releaseVelocityX, releaseVelocityY);
-                        // 可投掷物品被拖动但没有达到投掷速度时，原地落下同样通知附近宠物
+                        // 可投掷物品被拖动但没有达到投掷速度时，原地落下同样触发落点回调
                         if (throwable && !launched) {
-                            broadcastLanded();
+                            onItemLanded();
                         }
                     }
                     updateAnimation(now);
@@ -318,7 +298,7 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
     /**
      * 推进投掷滑动
      * 按摩擦减速度逐帧移动窗口；碰到当前屏幕工作区的边缘时按对应轴反弹并继续滑动，
-     * 速度耗尽后停稳并广播落点信号。滑动过程中每帧广播 item.moving，附近宠物可立即响应
+     * 速度耗尽后停稳并调用落点钩子
      */
     private void updateSlide(long deltaNanos, long now) {
         if (!sliding) {
@@ -369,13 +349,11 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
         double ratio = nextSpeed / speed;
         slideVelocityX *= ratio;
         slideVelocityY *= ratio;
-        // 仍在移动时广播当前位置，宠物进入范围后会立即靠近或触发互动
-        signals().broadcast(Signals.ITEM_MOVING, selfSignal("moving"));
     }
 
     /**
      * 结束滑动
-     * 清除速度并广播 item.landed 信号，载荷为物品停稳位置的 EntitySignal
+     * 清除速度并调用落点钩子
      */
     private void finishSlide() {
         if (!sliding) {
@@ -384,18 +362,15 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
         sliding = false;
         slideVelocityX = 0.0;
         slideVelocityY = 0.0;
-        broadcastLanded();
+        onItemLanded();
     }
 
     /**
-     * 广播落点信号
-     * 可投掷物品被拖动或抛出后停稳时调用，通知附近的宠物靠近互动
+     * 判断是否正在投掷滑动
+     * 供子类在每帧回调中判断是否需要执行滑动相关的玩法
      */
-    private void broadcastLanded() {
-        if (!throwable) {
-            return;
-        }
-        signals().broadcast(Signals.ITEM_LANDED, selfSignal("landed"));
+    protected final boolean isSliding() {
+        return sliding;
     }
 
     /**
@@ -421,16 +396,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
     }
 
     /**
-     * 处理信号
-     * 先处理内置的 item.used 使用信号，再交给 onSignal 钩子
-     */
-    @Override
-    protected void onSignalEntity(Signal signal) {
-        onItemUsedSignal(signal);
-        super.onSignalEntity(signal);
-    }
-
-    /**
      * 物品卸载入口
      * 由具体实体接口声明，转交桌面实体基类的 unload 统一处理
      */
@@ -450,13 +415,10 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
 
     /**
      * 推导目标动画
-     * 优先级：使用动画、按下或拖拽动画、悬停动画、待机动画
+     * 优先级：按下或拖拽动画、悬停动画、待机动画
      */
     @Override
     protected String desiredAnimation(long nowNanos) {
-        if (nowNanos < useUntilNanos) {
-            return animationUse();
-        }
         if (pressed) {
             return animationPress();
         }
@@ -504,56 +466,26 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
 
     /**
      * 处理主键点击
-     * 默认广播激活信号，子类可覆盖后调用 super 或自行处理
+     * 可交互物品被点击时调用，默认空实现，具体物品可覆盖以实现自己的激活玩法
      */
     protected void onItemClicked(PetEvent.Clicked event) {
-        broadcastActivation();
-        onActivated(event);
     }
 
     /**
-     * 激活物品
-     * 直接广播 item.activated 信号，供宿主或子类在非点击场景下主动触发
+     * 处理落点
+     * 可投掷物品原地落下或投掷滑动停稳后调用，默认空实现，具体物品可覆盖以广播自己的落点信号
      */
-    public final void activate() {
-        broadcastActivation();
+    protected void onItemLanded() {
     }
 
     /**
-     * 广播激活信号
-     * 非交互物品不广播；载荷为物品自己的 EntitySignal，动作名为 activated
+     * 停止投掷滑动
+     * 清除滑动标记与速度，供子类在物品被接住或拾起时调用
      */
-    private void broadcastActivation() {
-        if (!descriptor().interactive()) {
-            return;
-        }
-        signals().broadcast(Signals.ITEM_ACTIVATED, selfSignal("activated"));
-    }
-
-    /**
-     * 响应被激活
-     * 物品广播激活信号后调用，默认转交无参的 onActivated 钩子
-     */
-    protected void onActivated(PetEvent.Clicked event) {
-        onActivated();
-    }
-
-    /**
-     * 处理使用信号
-     * 收到定向发给自己的 item.used 时播放使用动画，不弹出气泡
-     */
-    private void onItemUsedSignal(Signal signal) {
-        if (!Signals.ITEM_USED.equals(signal.name()) || !signal.isFor(id())) {
-            return;
-        }
-        long now = input().nowNanos();
-        // 被宠物接住使用时立即停止滑动
+    protected final void stopSliding() {
         sliding = false;
         slideVelocityX = 0.0;
         slideVelocityY = 0.0;
-        useUntilNanos = now + useMillis * 1_000_000L;
-        play(animationUse());
-        onUsed(signal);
     }
 
     /**
@@ -570,20 +502,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
             view().width(),
             view().height()
         );
-    }
-
-    /**
-     * 响应使用
-     * 收到宠物发来的 item.used 并开始播放使用动画后调用，子类可覆盖
-     */
-    protected void onUsed(Signal signal) {
-    }
-
-    /**
-     * 响应激活
-     * 物品被点击并广播激活信号后调用，子类可覆盖
-     */
-    protected void onActivated() {
     }
 
     /**

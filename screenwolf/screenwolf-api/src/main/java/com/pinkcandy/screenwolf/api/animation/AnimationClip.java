@@ -3,13 +3,10 @@ package com.pinkcandy.screenwolf.api.animation;
 /**
  * 动画片段
  *
- * 描述一段动画的资源位置与播放参数
- * <ul>
- *   <li>name：动画名，用于播放时指定动画，不能为空白</li>
- *   <li>path：jar 内的帧目录或精灵表路径，不能为空白</li>
- *   <li>fps：播放帧率，必须大于 0</li>
- *   <li>loop：是否循环播放，一次性动画由播放接口控制而不依赖该字段</li>
- * </ul>
+ * @param name 动画名，不能为空白
+ * @param path 帧目录或精灵表路径，不能为空白
+ * @param fps 播放帧率，必须大于 0
+ * @param loop 是否循环播放
  */
 public record AnimationClip(String name, String path, int fps, boolean loop) {
     /**

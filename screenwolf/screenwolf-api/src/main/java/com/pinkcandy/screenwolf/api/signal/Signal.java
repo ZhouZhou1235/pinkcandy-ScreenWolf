@@ -5,14 +5,10 @@ import java.util.Objects;
 /**
  * 实体信号
  *
- * 宠物、物品与宿主之间传递的消息。发送方由宿主在投递时自动写入为发送实体自己的 id，
- * 因此插件构造信号时 sourceId 可以留空。
- * <ul>
- *   <li>name：信号名，不能为空白，可使用 {@link Signals} 中的约定名称</li>
- *   <li>sourceId：发送方实体 id</li>
- *   <li>targetId：目标实体 id，空字符串表示广播给所有订阅者</li>
- *   <li>payload：附带载荷，常见为 {@link EntitySignal}，可以为 null</li>
- * </ul>
+ * @param name 信号名，不能为空白
+ * @param sourceId 发送方实体 id，由宿主填写
+ * @param targetId 目标实体 id，空字符串表示广播
+ * @param payload 附带载荷，可以为 null
  */
 public record Signal(String name, String sourceId, String targetId, Object payload) {
 
