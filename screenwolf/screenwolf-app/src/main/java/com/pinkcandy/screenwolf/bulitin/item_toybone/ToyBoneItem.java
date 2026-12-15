@@ -1,4 +1,4 @@
-package com.pinkcandy.screenwolf.bulitin;
+package com.pinkcandy.screenwolf.bulitin.item_toybone;
 
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.item.AbstractItem;

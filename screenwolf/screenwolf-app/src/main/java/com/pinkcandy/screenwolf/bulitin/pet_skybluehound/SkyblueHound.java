@@ -1,4 +1,4 @@
-package com.pinkcandy.screenwolf.bulitin;
+package com.pinkcandy.screenwolf.bulitin.pet_skybluehound;
 
 import com.pinkcandy.screenwolf.api.pet.AbstractPet;
 import com.pinkcandy.screenwolf.api.pet.BubbleFeature;
@@ -25,5 +25,6 @@ public final class SkyblueHound extends AbstractPet {
         addFeature(follow);
         addFeature(bubble);
         addFeature(new ContextMenuFeature(follow, bubble));
+        addFeature(new OperationReportFeature());
     }
 }
