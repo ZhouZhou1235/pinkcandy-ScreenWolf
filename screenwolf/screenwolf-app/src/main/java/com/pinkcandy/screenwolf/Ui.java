@@ -28,13 +28,13 @@ import java.nio.file.Path;
  */
 final class Ui {
     // 管理窗口的默认宽度
-    static final double MANAGER_WIDTH = 750;
+    static final double MANAGER_WIDTH = 800;
     // 管理窗口的默认高度
-    static final double MANAGER_HEIGHT = 550;
+    static final double MANAGER_HEIGHT = 600;
     // 面板类窗口的默认宽度
-    static final double PANEL_WIDTH = 800;
+    static final double PANEL_WIDTH = 1200;
     // 面板类窗口的默认高度
-    static final double PANEL_HEIGHT = 600;
+    static final double PANEL_HEIGHT = 800;
 
     // 品牌标识的显示宽度
     static final double LOGO_WIDTH = 360;
@@ -45,12 +45,12 @@ final class Ui {
     static final double CONTENT_MAX_WIDTH = 1000;
 
     // 窗口允许缩放的最小宽度
-    static final double WINDOW_MIN_WIDTH = 640;
+    static final double WINDOW_MIN_WIDTH = 650;
 
     // 大号图标与主按钮图标的边长
-    static final double ICON_LARGE = 48;
+    static final double ICON_LARGE = 42;
     // 普通按钮内图标的边长
-    static final double ICON_BUTTON = 32;
+    static final double ICON_BUTTON = 28;
 
     // 主题强调色
     static final Color ACCENT = Color.web("#2F5BE3");

@@ -73,10 +73,8 @@ final class TrayService {
     private final VBox panel;
     // 开始游戏或结束游戏的菜单项
     private final MenuRow gameRow;
-    // 打开宠物窗口的菜单项
-    private final MenuRow petsRow;
-    // 打开物品窗口的菜单项
-    private final MenuRow itemsRow;
+    // 打开桌面实体窗口的菜单项
+    private final MenuRow entitiesRow;
     // 打开设置窗口的菜单项
     private final MenuRow settingsRow;
     // 打开调试窗口的菜单项
@@ -89,12 +87,9 @@ final class TrayService {
     // 开始或结束游戏的回调
     @SuppressWarnings("unused")
     private final Runnable toggleGame;
-    // 打开宠物窗口的回调
+    // 打开桌面实体窗口的回调（游戏运行时菜单项禁用）
     @SuppressWarnings("unused")
-    private final Runnable openPets;
-    // 打开物品窗口的回调（游戏运行时菜单项禁用）
-    @SuppressWarnings("unused")
-    private final Runnable openItems;
+    private final Runnable openEntities;
     // 打开设置窗口的回调
     @SuppressWarnings("unused")
     private final Runnable openSettings;
@@ -111,6 +106,8 @@ final class TrayService {
     private Stage popupOwner;
     // 游戏是否正在运行，决定菜单项文字与可用状态
     private boolean gameRunning;
+    // 当前是否存在启用的实体，没有时未运行状态下禁用开始游戏菜单项
+    private boolean canStart = true;
     // 当前菜单高度，随调试项是否显示变化
     private double menuHeight = menuHeightFor(false);
     // 上次左键显示窗口的时间，用于去抖
@@ -125,16 +122,14 @@ final class TrayService {
     TrayService(
         Runnable showWindow,
         Runnable toggleGame,
-        Runnable openPets,
-        Runnable openItems,
+        Runnable openEntities,
         Runnable openSettings,
         Runnable openDebug,
         Runnable exitProcess
     ) {
         this.showWindow = showWindow;
         this.toggleGame = toggleGame;
-        this.openPets = openPets;
-        this.openItems = openItems;
+        this.openEntities = openEntities;
         this.openSettings = openSettings;
         this.openDebug = openDebug;
         this.exitProcess = exitProcess;
@@ -144,8 +139,7 @@ final class TrayService {
             this.popup = null;
             this.panel = null;
             this.gameRow = null;
-            this.petsRow = null;
-            this.itemsRow = null;
+            this.entitiesRow = null;
             this.settingsRow = null;
             this.debugRow = null;
             this.exitRow = null;
@@ -154,15 +148,14 @@ final class TrayService {
         }
 
         gameRow = new MenuRow(Lang.t("开始游戏", "Start game"), toggleGame);
-        petsRow = new MenuRow(Lang.t("宠物", "Pets"), openPets);
-        itemsRow = new MenuRow(Lang.t("物品", "Items"), openItems);
+        entitiesRow = new MenuRow(Lang.t("桌面实体", "Desktop entities"), openEntities);
         settingsRow = new MenuRow(Lang.t("设置", "Settings"), openSettings);
-        debugRow = new MenuRow(Lang.t("调试", "Debug"), openDebug);
+        debugRow = new MenuRow(Lang.t("日志", "Log"), openDebug);
         debugRow.setVisible(false);
         debugRow.setManaged(false);
         exitRow = new MenuRow(Lang.t("退出", "Exit"), exitProcess);
 
-        panel = new VBox(gameRow, petsRow, itemsRow, settingsRow, debugRow, exitRow);
+        panel = new VBox(gameRow, entitiesRow, settingsRow, debugRow, exitRow);
         panel.setPadding(new Insets(MENU_PADDING));
         panel.setMinSize(MENU_WIDTH, menuHeight);
         panel.setPrefSize(MENU_WIDTH, menuHeight);
@@ -239,14 +232,30 @@ final class TrayService {
         }
         Runnable update = () -> {
             gameRow.setText(Lang.t(running ? "结束游戏" : "开始游戏", running ? "End game" : "Start game"));
-            gameRow.setEnabled(true);
-            petsRow.setEnabled(!running);
-            // 物品窗口只在游戏未运行时可用
-            itemsRow.setEnabled(!running);
+            gameRow.setEnabled(running || canStart);
+            // 桌面实体窗口与设置窗口只在游戏未运行时可用
+            entitiesRow.setEnabled(!running);
             settingsRow.setEnabled(!running);
             debugRow.setEnabled(true);
             exitRow.setEnabled(true);
         };
+        if (Platform.isFxApplicationThread()) {
+            update.run();
+        } else {
+            Platform.runLater(update);
+        }
+    }
+
+    /**
+     * 设置是否可以开始游戏
+     * 没有启用任何实体时禁用开始游戏菜单项；游戏运行期间开始项用于结束游戏，保持可用
+     */
+    void setCanStart(boolean value) {
+        canStart = value;
+        if (popup == null) {
+            return;
+        }
+        Runnable update = () -> gameRow.setEnabled(gameRunning || canStart);
         if (Platform.isFxApplicationThread()) {
             update.run();
         } else {
@@ -291,10 +300,9 @@ final class TrayService {
         }
         Runnable update = () -> {
             gameRow.setText(Lang.t(gameRunning ? "结束游戏" : "开始游戏", gameRunning ? "End game" : "Start game"));
-            petsRow.setText(Lang.t("宠物", "Pets"));
-            itemsRow.setText(Lang.t("物品", "Items"));
+            entitiesRow.setText(Lang.t("桌面实体", "Desktop entities"));
             settingsRow.setText(Lang.t("设置", "Settings"));
-            debugRow.setText(Lang.t("调试", "Debug"));
+            debugRow.setText(Lang.t("日志", "Log"));
             exitRow.setText(Lang.t("退出", "Exit"));
             if (trayIcon != null) {
                 trayIcon.setToolTip(AppInfo.name());
@@ -485,7 +493,7 @@ final class TrayService {
      * 按是否显示调试项汇总各菜单项高度与内边距
      */
     private static double menuHeightFor(boolean debugEnabled) {
-        return MENU_ITEM_HEIGHT * (debugEnabled ? 6 : 5) + MENU_PADDING * 2 + MENU_BORDER * 2;
+        return MENU_ITEM_HEIGHT * (debugEnabled ? 5 : 4) + MENU_PADDING * 2 + MENU_BORDER * 2;
     }
 
     /**

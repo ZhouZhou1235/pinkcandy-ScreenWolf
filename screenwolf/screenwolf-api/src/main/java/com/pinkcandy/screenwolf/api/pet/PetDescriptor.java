@@ -16,10 +16,9 @@ import java.util.regex.Pattern;
  *
  * 由 pet.properties 解析得到的宠物元数据，实现通用实体描述并固定类型为 PET
  * <ul>
- *   <li>apiVersion：插件声明兼容的 API 版本，必须大于 0</li>
  *   <li>id：宠物唯一标识，只能是字母、数字、下划线、点和横线</li>
  *   <li>name：宠物显示名</li>
- *   <li>version：插件版本号，留空时取 0.0.0</li>
+ *   <li>version：实体版本号，由宿主统一填写为系统版本</li>
  *   <li>author：作者</li>
  *   <li>description：简介</li>
  *   <li>mainClass：入口类名，为空时使用内置的 BasicPet</li>
@@ -32,7 +31,6 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public record PetDescriptor(
-    int apiVersion,
     String id,
     String name,
     String version,
@@ -58,9 +56,6 @@ public record PetDescriptor(
         Objects.requireNonNull(name, "name");
         if (!ID_PATTERN.matcher(id).matches()) {
             throw new IllegalArgumentException("宠物 id 只能包含字母、数字、下划线、点和横线: " + id);
-        }
-        if (apiVersion <= 0) {
-            throw new IllegalArgumentException("宠物 API 版本必须大于 0: " + id);
         }
         Map<String, AnimationClip> copy = new LinkedHashMap<>(animations == null ? Map.of() : animations);
         animations = Collections.unmodifiableMap(copy);

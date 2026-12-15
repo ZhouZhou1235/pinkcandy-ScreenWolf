@@ -14,12 +14,6 @@ import java.util.Map;
 public interface EntityDescriptor {
 
     /**
-     * 获取 API 版本
-     * 插件声明兼容的 API 版本
-     */
-    int apiVersion();
-
-    /**
      * 获取实体标识
      * 全部实体中唯一的 id
      */
@@ -32,8 +26,8 @@ public interface EntityDescriptor {
     String name();
 
     /**
-     * 获取插件版本号
-     * 留空时由实现补为 0.0.0
+     * 获取实体版本号
+     * 宿主加载实体时统一填写为系统版本
      */
     String version();
 

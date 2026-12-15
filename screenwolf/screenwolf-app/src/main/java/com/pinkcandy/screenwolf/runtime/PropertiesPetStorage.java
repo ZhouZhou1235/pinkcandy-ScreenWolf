@@ -55,6 +55,21 @@ final class PropertiesPetStorage implements PetStorage {
     }
 
     /**
+     * 清空存档
+     * 清除内存中的键值并删除磁盘存档文件，供调试模式的“清除数据”使用
+     */
+    synchronized void clear() {
+        properties.clear();
+        dirty = false;
+        try {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".tmp"));
+        } catch (IOException e) {
+            System.err.println("[screenwolf] 删除宠物存档失败 " + file + "：" + e.getMessage());
+        }
+    }
+
+    /**
      * 读取字符串
      * 取字符串值，键不存在时返回 fallback
      */
@@ -197,7 +212,7 @@ final class PropertiesPetStorage implements PetStorage {
             Files.createDirectories(file.getParent());
             Path temp = file.resolveSibling(file.getFileName() + ".tmp");
             try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
-                properties.store(writer, "ScreenWolf pet save");
+                properties.store(writer, "ScreenWolf save");
             }
             try {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

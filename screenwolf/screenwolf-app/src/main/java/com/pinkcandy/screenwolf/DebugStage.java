@@ -43,7 +43,7 @@ final class DebugStage {
      */
     DebugStage(Window owner) {
         stage.initOwner(owner);
-        stage.setTitle(Lang.t("调试输出", "Debug output"));
+        stage.setTitle(Lang.t("日志", "Log"));
         stage.setResizable(true);
         stage.setMinWidth(560);
         stage.setMinHeight(360);

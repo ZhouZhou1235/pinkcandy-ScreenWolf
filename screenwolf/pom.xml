@@ -9,7 +9,7 @@
 
     <groupId>com.pinkcandy</groupId>
     <artifactId>screenwolf</artifactId>
-    <version>2.0.0</version>
+    <version>2026.12_1</version>
     <packaging>pom</packaging>
 
     <name>ScreenWolf</name>
@@ -26,8 +26,6 @@
         <maven.compiler.release>25</maven.compiler.release>
         <javafx.version>25.0.5</javafx.version>
         <jnativehook.version>2.2.2</jnativehook.version>
-        <!-- 实体插件接口版本 -->
-        <screenwolf.api.version>2</screenwolf.api.version>
     </properties>
 
     <dependencyManagement>

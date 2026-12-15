@@ -20,7 +20,7 @@ import com.pinkcandy.screenwolf.api.view.ScreenArea;
  *   <li>投掷滑动：item.throwable=true 的物品松开主键后会按拖动速度滑动并逐渐减速，碰到屏幕边缘即停下，
  *       停稳后广播 item.landed 信号，附近的宠物会靠近互动</li>
  *   <li>点击激活：主键点击可交互物品时广播 item.activated 信号，载荷为物品自己的 EntitySignal</li>
- *   <li>使用反应：收到定向发给自己的 item.used 信号后播放使用动画，并可按 item.useText 显示气泡</li>
+ *   <li>使用反应：收到定向发给自己的 item.used 信号后播放使用动画</li>
  *   <li>装饰模式：interactive=false 时不响应悬停与点击激活，但仍可拖拽摆放</li>
  * </ul>
  * 生命周期方法 onLoad、onTick、onEvent、onSignal、onUnload 均为 final，扩展时请覆盖对应的 onXxx 钩子。
@@ -75,8 +75,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
     private long useUntilNanos;
     // 使用动画的持续时间，单位纳秒
     private long useMillis;
-    // 使用后显示的气泡文字，为空表示不显示
-    private String useText;
 
     /**
      * 获取物品上下文
@@ -121,7 +119,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
     @Override
     protected void onConfigure() {
         this.useMillis = Math.max(100L, (long) (config().getDouble("item.useSeconds", 1.4) * 1000));
-        this.useText = config().get("item.useText", "");
         this.throwable = config().getBoolean("item.throwable", false);
         this.throwFriction = Math.max(100.0, config().getDouble("item.throwFriction", 1800.0));
         this.throwFactor = clamp(config().getDouble("item.throwFactor", 0.9), 0.0, 2.0);
@@ -171,16 +168,16 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
 
     /**
      * 处理事件
-     * 所有物品都响应主键按下、拖拽与松开以支持摆放；悬停、朝向与点击激活只对可交互物品生效
+     * 所有物品都响应主键按下、拖拽与松开以支持摆放；悬停与点击激活只对可交互物品生效。
+     * 物品不会随鼠标位置翻转朝向
      */
     @Override
     protected void onEventEntity(PetEvent event) {
         boolean interactive = descriptor().interactive();
         switch (event) {
-            case PetEvent.PointerEntered e -> {
+            case @SuppressWarnings("unused") PetEvent.PointerEntered e -> {
                 if (interactive) {
                     pointerInside = true;
-                    faceTo(e.x());
                     updateAnimation(input().nowNanos());
                 }
             }
@@ -188,10 +185,8 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
                 pointerInside = false;
                 updateAnimation(input().nowNanos());
             }
-            case PetEvent.PointerMoved e -> {
-                if (interactive) {
-                    faceTo(e.x());
-                }
+            case @SuppressWarnings("unused") PetEvent.PointerMoved e -> {
+                // 物品不跟随鼠标翻转
             }
             case PetEvent.Pressed e -> {
                 if (e.button() == PetEvent.Button.PRIMARY) {
@@ -545,7 +540,7 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
 
     /**
      * 处理使用信号
-     * 收到定向发给自己的 item.used 时播放使用动画，有 item.useText 时显示气泡
+     * 收到定向发给自己的 item.used 时播放使用动画，不弹出气泡
      */
     private void onItemUsedSignal(Signal signal) {
         if (!Signals.ITEM_USED.equals(signal.name()) || !signal.isFor(id())) {
@@ -558,9 +553,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
         slideVelocityY = 0.0;
         useUntilNanos = now + useMillis * 1_000_000L;
         play(animationUse());
-        if (useText != null && !useText.isBlank()) {
-            showBubble(useText, useMillis);
-        }
         onUsed(signal);
     }
 
@@ -578,15 +570,6 @@ public abstract class AbstractItem extends DesktopEntity implements Item {
             view().width(),
             view().height()
         );
-    }
-
-    /**
-     * 面向目标
-     * 按目标屏幕横坐标决定朝向，位于窗口左半侧时水平翻转
-     */
-    protected void faceTo(double screenX) {
-        double centerX = view().x() + view().width() / 2.0;
-        view().setFlipX(screenX < centerX);
     }
 
     /**

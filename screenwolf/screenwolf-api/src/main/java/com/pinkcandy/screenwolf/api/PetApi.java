@@ -6,16 +6,13 @@ import com.pinkcandy.screenwolf.api.pet.Pet;
 /**
  * 插件 API 常量
  *
- * 集中定义插件版本号、服务描述文件与默认入口实现等约定。
+ * 集中定义服务描述文件与默认入口实现等约定。
  * <p>
  * API 只依赖 JDK，不引用 JavaFX、JNA 等第三方库，因此插件可以把它作为 provided 依赖单独编译。
- * 宿主读取实体配置中的 schema 字段作为插件版本号，必须与本类的 API 版本一致；未配置入口类时，
- * 宠物依次回退到宠物服务描述文件与 BasicPet，物品依次回退到物品服务描述文件与 BasicItem。
+ * 未配置入口类时，宠物依次回退到宠物服务描述文件与 BasicPet，
+ * 物品依次回退到物品服务描述文件与 BasicItem；版本统一使用宿主系统版本。
  */
 public final class PetApi {
-
-    // 插件 API 的固定版本号，实体配置声明的 schema 必须与之相同
-    public static final int VERSION = 2;
 
     // 宠物入口类名的服务描述文件路径，可作为 pet.properties 中 main 属性的替代
     public static final String SERVICE_FILE = "META-INF/services/" + Pet.class.getName();

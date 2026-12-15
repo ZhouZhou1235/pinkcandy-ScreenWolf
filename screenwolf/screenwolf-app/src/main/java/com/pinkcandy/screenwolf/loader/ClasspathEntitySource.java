@@ -27,7 +27,7 @@ final class ClasspathEntitySource implements EntitySource {
     // 清单条目的查找顺序，宠物与物品分别使用对应的清单名
     private static final String[] MANIFEST_ENTRIES = {"pet.properties", "item.properties", "entity.properties"};
 
-    // 规范化后的 classpath 目录，形如 builtin/pet_demo/
+    // 规范化后的 classpath 目录，形如 builtin/pet_skybluehound/
     private final String base;
     // 展示名，用于界面与错误信息
     private final String displayName;
@@ -59,7 +59,7 @@ final class ClasspathEntitySource implements EntitySource {
 
     /**
      * 获取默认 id
-     * 用 base 的最后一级目录名，如 builtin/pet_demo/ 得到 pet_demo
+     * 用 base 的最后一级目录名，如 builtin/pet_skybluehound/ 得到 pet_skybluehound
      */
     @Override
     public String defaultId() {

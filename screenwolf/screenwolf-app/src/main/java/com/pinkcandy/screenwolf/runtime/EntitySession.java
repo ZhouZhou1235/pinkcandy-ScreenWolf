@@ -56,6 +56,25 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
     // 上次存档落盘的时间戳（纳秒），用于限频写入
     private long lastFlushNanos;
 
+    // 宿主自动保存的基本信息键名，与实体自定义键区分开
+    private static final String STATE_X = "screenwolf.x";
+    private static final String STATE_Y = "screenwolf.y";
+    private static final String STATE_FLIP_X = "screenwolf.flipX";
+    private static final String STATE_KEY_PRESSES = "screenwolf.keyPresses";
+    private static final String STATE_MOUSE_PRESSES = "screenwolf.mousePresses";
+    private static final String STATE_ELAPSED_NANOS = "screenwolf.elapsedNanos";
+    private static final String STATE_SAVED_AT = "screenwolf.savedAt";
+
+    // 上次保存的窗口位置，缺失或无效时为 NaN
+    private final double storedX;
+    private final double storedY;
+    // 上次保存的水平翻转状态
+    private final boolean storedFlipX;
+    // 实体累计运行时长（纳秒），跨启动累加
+    private long elapsedNanos;
+    // 带累计计数的输入快照，供实体继续上次的键鼠计数
+    private final EntityInput entityInput;
+
     /**
      * 创建实体会话
      * 组装配置、存档、输入快照与气泡，并在实体的类加载器下创建实体实例。
@@ -73,7 +92,17 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
         this.window = window;
         this.config = new PropertiesPetConfig(loaded.properties());
         this.storage = new PropertiesPetStorage(saveDirectory, loaded.id());
-        this.input = globalInput.snapshot(window::isPointerInside);
+        this.storedX = storage.getDouble(STATE_X, Double.NaN);
+        this.storedY = storage.getDouble(STATE_Y, Double.NaN);
+        this.storedFlipX = storage.getBoolean(STATE_FLIP_X, false);
+        this.elapsedNanos = Math.max(0L, storage.getLong(STATE_ELAPSED_NANOS, 0L));
+        // 在全局计数基础上叠加历史累计值，让键鼠操作次数跨启动延续
+        this.entityInput = new EntityInput(
+            globalInput.snapshot(window::isPointerInside),
+            Math.max(0L, storage.getLong(STATE_KEY_PRESSES, 0L)),
+            Math.max(0L, storage.getLong(STATE_MOUSE_PRESSES, 0L))
+        );
+        this.input = this.entityInput;
         this.bubble = new PetBubble(window.window());
         this.logger = logger;
         this.router = Objects.requireNonNull(router, "router");
@@ -114,6 +143,7 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
         }
         withContext(() -> entity.tick(deltaNanos));
         window.advance(deltaNanos, speed);
+        updateBasicState(deltaNanos);
         long now = System.nanoTime();
         if (now - lastFlushNanos > 5_000_000_000L) {
             lastFlushNanos = now;
@@ -296,6 +326,103 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
     }
 
     /**
+     * 卸载实体但保留窗口
+     * 供调试复位使用：卸载实体、落盘存档、关闭气泡并注销信号订阅，窗口保持显示，
+     * 之后由运行时用同一份 LoadedEntity 和窗口重建新会话。重复调用直接返回
+     */
+    void unloadForReset() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (started) {
+            try {
+                withContext(() -> entity.unload());
+            } catch (Throwable t) {
+                logError("复位卸载失败", t);
+            }
+            started = false;
+        }
+        updateBasicState(0L);
+        storage.flush();
+        bubble.close();
+        router.unregister(this);
+    }
+
+    /**
+     * 清除当前实体存档
+     * 清空运行中实体的内存存档与磁盘文件，并重置键鼠计数与运行时长，不影响其他实体
+     */
+    void clearStorage() {
+        storage.clear();
+        entityInput.resetCounters();
+        elapsedNanos = 0L;
+    }
+
+    /**
+     * 清除宿主保存的基本信息
+     * 移除位置、翻转、键鼠计数、运行时长等宿主自动保存的键并落盘，
+     * 用于调试复位让实体下次以初始状态继续
+     */
+    void resetBasicState() {
+        storage.remove(STATE_X);
+        storage.remove(STATE_Y);
+        storage.remove(STATE_FLIP_X);
+        storage.remove(STATE_KEY_PRESSES);
+        storage.remove(STATE_MOUSE_PRESSES);
+        storage.remove(STATE_ELAPSED_NANOS);
+        storage.remove(STATE_SAVED_AT);
+        storage.flush();
+        entityInput.resetCounters();
+        elapsedNanos = 0L;
+    }
+
+    /**
+     * 是否存在有效的已保存位置
+     * 读取到有限坐标时返回真
+     */
+    boolean hasStoredPosition() {
+        return Double.isFinite(storedX) && Double.isFinite(storedY);
+    }
+
+    /**
+     * 取上次保存的窗口横坐标
+     */
+    double storedX() {
+        return storedX;
+    }
+
+    /**
+     * 取上次保存的窗口纵坐标
+     */
+    double storedY() {
+        return storedY;
+    }
+
+    /**
+     * 取上次保存的水平翻转状态
+     */
+    boolean storedFlipX() {
+        return storedFlipX;
+    }
+
+    /**
+     * 更新并保存基本信息到内存存档
+     * 写入窗口位置、是否翻转、累计键鼠次数、累计运行时长与保存时间，
+     * 写入内存后由周期落盘或关闭时统一写盘
+     */
+    private void updateBasicState(long deltaNanos) {
+        elapsedNanos += Math.max(0L, deltaNanos);
+        storage.putDouble(STATE_X, window.x());
+        storage.putDouble(STATE_Y, window.y());
+        storage.putBoolean(STATE_FLIP_X, window.isFlipX());
+        storage.putLong(STATE_KEY_PRESSES, input.keyPressCount());
+        storage.putLong(STATE_MOUSE_PRESSES, input.mousePressCount());
+        storage.putLong(STATE_ELAPSED_NANOS, elapsedNanos);
+        storage.putLong(STATE_SAVED_AT, System.currentTimeMillis());
+    }
+
+    /**
      * 关闭实体会话
      * 卸载实体并释放资源：已加载时调用 unload、落盘存档，再依次关闭气泡、窗口并注销会话。
      * 不关闭 LoadedEntity，它由运行时或目录决定何时释放。重复调用直接返回，保证只卸载一次。
@@ -314,6 +441,7 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
             }
             started = false;
         }
+        updateBasicState(0L);
         storage.flush();
         bubble.close();
         window.close();
@@ -344,5 +472,72 @@ abstract class EntitySession implements EntityContext, SignalBus, AutoCloseable 
             logger.accept(text);
         }
         error.printStackTrace(System.err);
+    }
+
+    /**
+     * 可延续历史的输入快照
+     * 在全局键鼠计数上叠加上次存档的累计值，使界面看到的操作次数跨启动继续增长
+     */
+    private static final class EntityInput implements InputSnapshot {
+        // 全局输入快照，提供实时计数、指针与时间
+        private final InputSnapshot global;
+        // 叠加在全局键盘计数上的偏移
+        private long keyOffset;
+        // 叠加在全局鼠标计数上的偏移
+        private long mouseOffset;
+
+        /**
+         * 创建带历史累计值的输入快照
+         * 按历史累计值计算偏移，使当前读数从保存值开始
+         */
+        EntityInput(InputSnapshot global, long savedKeyPresses, long savedMousePresses) {
+            this.global = global;
+            this.keyOffset = savedKeyPresses - global.keyPressCount();
+            this.mouseOffset = savedMousePresses - global.mousePressCount();
+        }
+
+        /**
+         * 重置累计计数
+         * 清除数据后让键鼠计数从当前时刻重新从零累加
+         */
+        void resetCounters() {
+            keyOffset = -global.keyPressCount();
+            mouseOffset = -global.mousePressCount();
+        }
+
+        @Override
+        public long keyPressCount() {
+            return Math.max(0L, global.keyPressCount() + keyOffset);
+        }
+
+        @Override
+        public long mousePressCount() {
+            return Math.max(0L, global.mousePressCount() + mouseOffset);
+        }
+
+        @Override
+        public double pointerX() {
+            return global.pointerX();
+        }
+
+        @Override
+        public double pointerY() {
+            return global.pointerY();
+        }
+
+        @Override
+        public boolean pointerInside() {
+            return global.pointerInside();
+        }
+
+        @Override
+        public long idleMillis() {
+            return global.idleMillis();
+        }
+
+        @Override
+        public long nowNanos() {
+            return global.nowNanos();
+        }
     }
 }

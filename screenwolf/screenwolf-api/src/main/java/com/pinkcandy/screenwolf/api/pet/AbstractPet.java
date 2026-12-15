@@ -82,6 +82,30 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     private double grabOffsetX;
     // 按下点相对窗口左上角的垂直偏移
     private double grabOffsetY;
+    // 拖拽速度估算，用于松手后按速度投掷
+    private double dragVelocityX;
+    private double dragVelocityY;
+    // 上一次拖拽事件的时间与屏幕坐标
+    private long lastDragNanos;
+    private double lastDragX;
+    private double lastDragY;
+    // 是否允许快速拖拽后投掷滑动
+    private boolean throwable;
+    // 投掷滑动摩擦减速度，数值越高滑行距离越短
+    private double throwFriction;
+    // 拖拽速度折算为投掷初速度的系数
+    private double throwFactor;
+    // 触发投掷所需的最低初速度
+    private double throwMinSpeed;
+    // 投掷初速度上限
+    private double throwMaxSpeed;
+    // 低于该速度时停止滑动
+    private double throwStopSpeed;
+    // 是否正在投掷滑动
+    private boolean sliding;
+    // 投掷滑动速度，像素每秒
+    private double slideVelocityX;
+    private double slideVelocityY;
 
     // 眩晕状态的结束时刻，纳秒时间戳
     private long dizzyUntilNanos;
@@ -229,11 +253,19 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         this.hoverShake = new ShakeDetector(Math.max(16, amplitude * 0.75), reversals, windowMillis);
 
         this.interactItemsEnabled = config.getBoolean("behavior.interactItems", true);
-        this.itemInteractSpeed = Math.max(12.0, config.getDouble("behavior.itemInteractSpeed", 180.0));
+        this.itemInteractSpeed = Math.max(12.0, config.getDouble("behavior.itemInteractSpeed", 600.0));
         this.itemInteractRange = Math.max(0.0, config.getDouble("behavior.itemInteractRange", 600.0));
         this.itemCooldownMillis = Math.max(0L, (long) (config.getDouble("behavior.itemCooldownSeconds", 1.5) * 1000));
         this.itemFacingLingerNanos = secondsToNanos(config.getDouble("behavior.itemFacingSeconds", 2.0));
         this.itemCatchDistance = Math.max(0.0, config.getDouble("behavior.itemCatchDistance", 72.0));
+
+        // 投掷行为：默认允许，使用比物品更高的摩擦减速度让宠物滑行更短
+        this.throwable = config.getBoolean("behavior.throwable", true);
+        this.throwFriction = Math.max(1.0, config.getDouble("behavior.throwFriction", 4200.0));
+        this.throwFactor = Math.max(0.0, config.getDouble("behavior.throwFactor", 0.9));
+        this.throwMinSpeed = Math.max(0.0, config.getDouble("behavior.throwMinSpeed", 220.0));
+        this.throwMaxSpeed = Math.max(0.0, config.getDouble("behavior.throwMaxSpeed", 1700.0));
+        this.throwStopSpeed = Math.max(0.0, config.getDouble("behavior.throwStopSpeed", 60.0));
 
         long now = input().nowNanos();
         this.lastEnvironmentNanos = now;
@@ -333,6 +365,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     protected void onUnloadEntity() {
         pendingItemId = null;
         itemFacingUntilNanos = 0L;
+        stopSliding();
         onUnloadPet();
     }
 
@@ -441,6 +474,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (event.button() != PetEvent.Button.PRIMARY) {
             return;
         }
+        long now = input().nowNanos();
         pressed = true;
         dragging = true;
         pendingItemId = null;
@@ -449,9 +483,15 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         grabOffsetX = event.x() - view().x();
         grabOffsetY = event.y() - view().y();
         dragShake.reset();
-        pressStartNanos = input().nowNanos();
+        pressStartNanos = now;
         pressStartX = event.x();
         pressStartY = event.y();
+        // 重置拖拽速度，准备在松手时估算投掷速度
+        dragVelocityX = 0.0;
+        dragVelocityY = 0.0;
+        lastDragNanos = now;
+        lastDragX = event.x();
+        lastDragY = event.y();
         pressMoved = false;
         suppressNextClick = false;
         onDragStarted(event);
@@ -469,9 +509,18 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         long now = input().nowNanos();
         long held = pressStartNanos == 0L ? 0L : now - pressStartNanos;
         boolean longPress = pressed && !pressMoved && held >= longPressMillis;
+        double releaseVelocityX = dragVelocityX;
+        double releaseVelocityY = dragVelocityY;
+        // 按住不动一段时间后松开不携带投掷速度
+        if (now - lastDragNanos > 180_000_000L) {
+            releaseVelocityX = 0.0;
+            releaseVelocityY = 0.0;
+        }
         pressed = false;
         dragging = false;
         pressStartNanos = 0L;
+        dragVelocityX = 0.0;
+        dragVelocityY = 0.0;
         if (longPress) {
             suppressNextClick = true;
             onLongPress(event, held);
@@ -479,6 +528,10 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             suppressNextClick = true;
         }
         onDragEnded(event);
+        // 快速拖拽后松手，按估算速度进入投掷滑动
+        if (pressMoved) {
+            startThrow(releaseVelocityX, releaseVelocityY);
+        }
         updateAnimation(now);
     }
 
@@ -490,6 +543,21 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         if (!pressed) {
             return;
         }
+        // 用指数平滑估算拖拽速度，松手时作为投掷初速度
+        long now = input().nowNanos();
+        double dt = (now - lastDragNanos) / 1_000_000_000.0;
+        if (dt > 0.0005 && dt < 0.5) {
+            double instantX = (event.x() - lastDragX) / dt;
+            double instantY = (event.y() - lastDragY) / dt;
+            dragVelocityX = dragVelocityX * 0.35 + instantX * 0.65;
+            dragVelocityY = dragVelocityY * 0.35 + instantY * 0.65;
+        } else if (dt >= 0.5) {
+            dragVelocityX = 0.0;
+            dragVelocityY = 0.0;
+        }
+        lastDragNanos = now;
+        lastDragX = event.x();
+        lastDragY = event.y();
         if (!pressMoved && Math.hypot(event.x() - pressStartX, event.y() - pressStartY) > 5) {
             pressMoved = true;
         }
@@ -763,10 +831,44 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
     }
 
     /**
+     * 开始投掷滑动
+     * 按松手时的拖拽速度与配置的折算系数计算初速度，速度不足时不滑动
+     */
+    private boolean startThrow(double velocityX, double velocityY) {
+        if (!throwable) {
+            return false;
+        }
+        double rawSpeed = Math.hypot(velocityX, velocityY);
+        if (rawSpeed <= 0.0) {
+            return false;
+        }
+        double speed = rawSpeed * throwFactor;
+        if (speed < throwMinSpeed) {
+            return false;
+        }
+        speed = Math.min(speed, throwMaxSpeed);
+        slideVelocityX = velocityX / rawSpeed * speed;
+        slideVelocityY = velocityY / rawSpeed * speed;
+        sliding = true;
+        return true;
+    }
+
+    /**
+     * 停止投掷滑动
+     * 清除滑动标记与速度
+     */
+    private void stopSliding() {
+        sliding = false;
+        slideVelocityX = 0.0;
+        slideVelocityY = 0.0;
+    }
+
+    /**
      * 定时行走
      * 在指定时长内线性走向目标点，时长不大于零时直接瞬移，终点被约束在屏幕工作区内
      */
     protected void walkTo(double targetX, double targetY, long durationMillis) {
+        stopSliding();
         ScreenArea area = screen();
         if (!area.isEmpty()) {
             targetX = area.clampX(targetX, view().width());
@@ -806,6 +908,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
         moving = false;
         following = false;
         avoiding = false;
+        stopSliding();
     }
 
     /**
@@ -813,7 +916,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 跟随与躲避只在尚未到位时才算移动
      */
     protected boolean isMoving() {
-        if (moving) {
+        if (sliding || moving) {
             return true;
         }
         if (!following && !avoiding) {
@@ -829,6 +932,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 切换到跟随模式，与指针保持指定距离并按给定速度靠近
      */
     protected void followPointer(double keepDistance, double pixelsPerSecond) {
+        stopSliding();
         moving = false;
         following = true;
         avoiding = false;
@@ -841,6 +945,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
      * 切换到躲避模式，指针进入指定距离内时向外退让
      */
     protected void avoidPointer(double distance) {
+        stopSliding();
         moving = false;
         following = false;
         avoiding = true;
@@ -884,6 +989,10 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             avoiding = false;
             return;
         }
+        if (sliding) {
+            updateSlide(deltaNanos);
+            return;
+        }
         double deltaSeconds = Math.max(0L, deltaNanos) / 1_000_000_000.0;
         if (moving) {
             double progress = (now - moveStartNanos) / (double) Math.max(1L, moveDurationNanos);
@@ -917,6 +1026,35 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
             moveToClamped(centerX - dx / distance * step, centerY - dy / distance * step);
             faceTo(pointerX);
         }
+    }
+
+    /**
+     * 推进投掷滑动
+     * 以高摩擦减速度逐帧移动窗口，位置受屏幕范围约束，速度耗尽后停止
+     */
+    private void updateSlide(long deltaNanos) {
+        double speed = Math.hypot(slideVelocityX, slideVelocityY);
+        if (speed <= throwStopSpeed) {
+            stopSliding();
+            return;
+        }
+        if (deltaNanos <= 0L) {
+            return;
+        }
+        double dt = Math.min(0.05, deltaNanos / 1_000_000_000.0);
+        double remainingDistance = speed * speed / (2.0 * throwFriction);
+        double distance = Math.min(speed * dt, remainingDistance);
+        double nextX = view().x() + slideVelocityX / speed * distance;
+        double nextY = view().y() + slideVelocityY / speed * distance;
+        moveToClamped(nextX, nextY);
+        double nextSpeed = speed - throwFriction * dt;
+        if (distance >= remainingDistance - 1e-6 || nextSpeed <= throwStopSpeed) {
+            stopSliding();
+            return;
+        }
+        double ratio = nextSpeed / speed;
+        slideVelocityX *= ratio;
+        slideVelocityY *= ratio;
     }
 
     /**
@@ -1168,7 +1306,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 获取按键累计次数
-     * 读取全局输入的按键累计值
+     * 读取实体累计的按键次数，可从存档恢复并继续增长
      */
     public final long keyPressCount() {
         return input().keyPressCount();
@@ -1176,7 +1314,7 @@ public abstract class AbstractPet extends DesktopEntity implements Pet {
 
     /**
      * 获取鼠标累计次数
-     * 读取全局输入的鼠标按键累计值
+     * 读取实体累计的鼠标次数，可从存档恢复并继续增长
      */
     public final long mousePressCount() {
         return input().mousePressCount();

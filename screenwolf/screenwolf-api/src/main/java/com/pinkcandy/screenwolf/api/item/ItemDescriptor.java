@@ -26,7 +26,6 @@ import java.util.regex.Pattern;
  * 物品不允许声明为 PET 层，宠物层由宿主固定给宠物使用。
  */
 public record ItemDescriptor(
-    int apiVersion,
     String id,
     String name,
     String version,
@@ -55,9 +54,6 @@ public record ItemDescriptor(
         Objects.requireNonNull(name, "name");
         if (!ID_PATTERN.matcher(id).matches()) {
             throw new IllegalArgumentException("实体 id 只能包含字母、数字、下划线、点和横线: " + id);
-        }
-        if (apiVersion <= 0) {
-            throw new IllegalArgumentException("实体 API 版本必须大于 0: " + id);
         }
         if (layer == null || layer == EntityLayer.PET) {
             throw new IllegalArgumentException("物品层级只能是 BACKGROUND 或 OVERLAY: " + id);

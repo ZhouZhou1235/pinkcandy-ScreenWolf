@@ -62,19 +62,20 @@ public final class LoaderSmoke {
         EntityDirectory.LoadReport report = directory.loadAll();
 
         check(report.errors().isEmpty(), "加载错误应不存在: " + report.errors());
-        check(report.pets().size() == 2, "应加载 2 只内置宠物，实际 " + report.pets().size());
+        check(report.pets().size() == 1, "应加载 1 只内置宠物，实际 " + report.pets().size());
         check(report.items().size() == 1, "应加载 1 个内置物品，实际 " + report.items().size());
-        check(report.entities().size() == 3, "应加载 3 个内置实体，实际 " + report.entities().size());
+        check(report.entities().size() == 2, "应加载 2 个内置实体，实际 " + report.entities().size());
+        check(report.entities().size() == 2
+            && "pet_skybluehound".equals(report.entities().get(0).id())
+            && "item_toybone".equals(report.entities().get(1).id()),
+            "自动排序应按拼音字母正序排列蓝狗与玩具骨头");
 
-        // 从加载结果中按 id 取出两只内置宠物
+        // 从加载结果中按 id 取出唯一的内置宠物
         LoadedEntity loaded = report.pets().stream()
-            .filter(pet -> "pet_demo".equals(pet.id()))
-            .findFirst()
-            .orElseThrow(() -> new AssertionError("缺少内置宠物 pet_demo"));
-        LoadedEntity blue = report.pets().stream()
             .filter(pet -> "pet_skybluehound".equals(pet.id()))
             .findFirst()
             .orElseThrow(() -> new AssertionError("缺少内置宠物 pet_skybluehound"));
+        LoadedEntity blue = loaded;
         // 示例宠物的描述信息，供后续断言使用
         PetDescriptor descriptor = loaded.petDescriptor();
         check(loaded.isBuiltin(), "示例宠物应为内置宠物");
@@ -83,16 +84,15 @@ public final class LoaderSmoke {
         check(blue.frames("default").size() == 9, "蓝狗 default 应有 9 帧");
         check(blue.frameWidth() == 64 && blue.frameHeight() == 64, "蓝狗帧尺寸应为 64x64");
         check(blue.icon().length > 0, "蓝狗应包含图标");
-        check(descriptor.id().equals("pet_demo"), "id 应为 pet_demo");
-        check(descriptor.apiVersion() == PetApi.VERSION, "API 版本应为 " + PetApi.VERSION);
+        check(descriptor.id().equals("pet_skybluehound"), "id 应为 pet_skybluehound");
         check(descriptor.kind() == EntityKind.PET, "宠物描述类型应为 PET");
-        for (String animation : new String[]{"default", "focus", "dizzy", "press", "touch", "rest", "move"}) {
+        for (String animation : new String[]{"default", "focus", "special", "press", "touch", "rest", "move"}) {
             check(descriptor.animations().containsKey(animation), "应包含 " + animation + " 动画");
         }
-        check(descriptor.mainClass().equals(PetApi.DEFAULT_PET_CLASS), "小灰狼应为纯数据宠物");
+        check(descriptor.mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
         check(blue.petDescriptor().mainClass().equals(PetApi.DEFAULT_PET_CLASS), "蓝狗应为纯数据宠物");
         check(loaded.frameWidth() == 64 && loaded.frameHeight() == 64, "帧尺寸应为 64x64");
-        check(loaded.frames("default").size() == 9, "小灰狼 default 应有 9 帧");
+        check(loaded.frames("default").size() == 9, "蓝狗 default 应有 9 帧");
         check(loaded.icon().length > 0, "应包含图标");
 
         // 反射创建宠物实例，并组装无界面运行所需的测试替身
@@ -102,7 +102,7 @@ public final class LoaderSmoke {
         FakeInput input = new FakeInput();
         FakeStorage storage = new FakeStorage();
         FakeConfig config = new FakeConfig(loaded.properties());
-        FakeSignalBus petBus = new FakeSignalBus("pet_demo");
+        FakeSignalBus petBus = new FakeSignalBus("pet_skybluehound");
         FakeContext context = new FakeContext(descriptor, view, input, storage, config, petBus);
 
         pet.onLoad(context);
@@ -134,13 +134,13 @@ public final class LoaderSmoke {
             pet.onEvent(new PetEvent.Dragged(x, 240, x - 260, 0));
         }
         check(pet instanceof com.pinkcandy.screenwolf.api.pet.AbstractPet abstractPet && abstractPet.isDizzy(), "快速摇晃后应眩晕");
-        check("dizzy".equals(view.currentAnimation()), "眩晕应播放 dizzy，实际 " + view.currentAnimation());
+        check("special".equals(view.currentAnimation()), "眩晕应播放 special，实际 " + view.currentAnimation());
 
         // 松开按键并等待眩晕计时结束，应退出眩晕状态
         pet.onEvent(new PetEvent.Released(PetEvent.Button.PRIMARY, 320, 240));
         input.now += 3_000_000_000L;
         pet.onTick(16_000_000L);
-        check(!"dizzy".equals(view.currentAnimation()), "眩晕结束后应恢复");
+        check(!"special".equals(view.currentAnimation()), "眩晕结束后应恢复");
 
         // 滚轮滚动应播放一次触摸动画
         input.now += 2_000_000_000L;
@@ -249,9 +249,9 @@ public final class LoaderSmoke {
         // 收到 item.used 后播放使用动画，结束后回到待机
         item.signal(Signal.direct(
             Signals.ITEM_USED,
-            "pet_demo",
+            "pet_skybluehound",
             "item_toybone",
-            new EntitySignal("pet_demo", "pet", "used", 0, 0, 256, 256)
+            new EntitySignal("pet_skybluehound", "pet", "used", 0, 0, 256, 256)
         ));
         check("use".equals(itemView.currentAnimation()), "收到 item.used 后物品应播放 use，实际 " + itemView.currentAnimation());
         itemInput.now += 2_000_000_000L;
@@ -278,10 +278,10 @@ public final class LoaderSmoke {
             .findFirst()
             .orElse(null);
         check(used != null, "宠物到达物品旁后应定向发送 item.used");
-        check(used != null && "item_toybone".equals(used.targetId()) && "pet_demo".equals(used.sourceId()),
+        check(used != null && "item_toybone".equals(used.targetId()) && "pet_skybluehound".equals(used.sourceId()),
             "item.used 应发给物品且来源为宠物");
         check(used != null && used.payload() instanceof EntitySignal petSignal
-            && "pet_demo".equals(petSignal.entityId())
+            && "pet_skybluehound".equals(petSignal.entityId())
             && "pet".equals(petSignal.kind())
             && "used".equals(petSignal.action()),
             "item.used 应携带宠物自己的载荷");
@@ -317,7 +317,6 @@ public final class LoaderSmoke {
         pet.onUnload();
         loaded.close();
         bone.close();
-        blue.close();
 
         // 输出通过的断言总数，供调用方判断结果
         System.out.println("ENTITY LOADER SMOKE OK checks=" + checks);
@@ -348,14 +347,12 @@ public final class LoaderSmoke {
         try {
             // 只声明最小配置，不提供自定义宠物入口类
             String properties = """
-                schema=%d
                 id=asset_only
                 name=AssetOnly
-                version=1.0.0
                 scale=2
                 defaultAnimation=default
                 fps=8
-                """.formatted(PetApi.VERSION);
+                """;
             // 把配置与单帧图片写入临时 jar
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
                 put(zip, "pet.properties", properties.getBytes(StandardCharsets.UTF_8));
@@ -398,16 +395,14 @@ public final class LoaderSmoke {
         Path jar = temp.resolve("asset_item.jar");
         try {
             String properties = """
-                schema=%d
                 id=asset_item
                 name=AssetItem
-                version=1.0.0
                 scale=2
                 layer=background
                 interactive=false
                 defaultAnimation=default
                 fps=8
-                """.formatted(PetApi.VERSION);
+                """;
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
                 put(zip, "item.properties", properties.getBytes(StandardCharsets.UTF_8));
                 put(zip, "assets/animations/default/frame_0001.png", frame);

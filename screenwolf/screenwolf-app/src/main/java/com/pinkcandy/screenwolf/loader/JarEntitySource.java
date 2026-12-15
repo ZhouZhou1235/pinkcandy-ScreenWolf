@@ -62,7 +62,7 @@ final class JarEntitySource implements EntitySource {
 
     /**
      * 获取默认 id
-     * 用去掉扩展名的 jar 文件名，如 pet_demo.jar 得到 pet_demo
+     * 用去掉扩展名的 jar 文件名，如 pet_skybluehound.jar 得到 pet_skybluehound
      */
     @Override
     public String defaultId() {

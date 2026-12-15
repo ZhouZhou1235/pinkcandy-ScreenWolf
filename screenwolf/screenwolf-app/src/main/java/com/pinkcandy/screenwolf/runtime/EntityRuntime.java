@@ -160,15 +160,28 @@ public final class EntityRuntime {
             double scale = settings.forceAdjust()
                 ? settings.pixelScale()
                 : loaded.descriptor().defaultScale();
-            window = new EntityWindow(loaded, owner, scale, settings.alwaysOnTop(), globalInput);
+            window = new EntityWindow(
+                loaded,
+                owner,
+                scale,
+                settings.alwaysOnTop(),
+                settings.isDebugEnabled(),
+                globalInput
+            );
             if (Win32Window.available()) {
                 window.setRestackCallback(this::applyZOrder);
             }
             session = new PetSession(loaded, window, globalInput, saveDirectory, logger, router);
             window.setSession(session);
 
-            double[] position = initialPosition(index, window);
-            window.placeAt(position[0], position[1]);
+            // 有上次保存的位置与翻转状态时优先恢复，否则采用初始位置
+            if (session.hasStoredPosition()) {
+                window.placeAt(session.storedX(), session.storedY());
+            } else {
+                double[] position = initialPosition(index, window);
+                window.placeAt(position[0], position[1]);
+            }
+            window.setFlipX(session.storedFlipX());
             window.show();
             // 窗口已显示，宠物在 onLoad 里就能弹气泡或设置动画
             session.load();
@@ -216,15 +229,28 @@ public final class EntityRuntime {
             double scale = settings.forceAdjust()
                 ? settings.pixelScale()
                 : loaded.descriptor().defaultScale();
-            window = new EntityWindow(loaded, owner, scale, settings.alwaysOnTop(), globalInput);
+            window = new EntityWindow(
+                loaded,
+                owner,
+                scale,
+                settings.alwaysOnTop(),
+                settings.isDebugEnabled(),
+                globalInput
+            );
             if (Win32Window.available()) {
                 window.setRestackCallback(this::applyZOrder);
             }
             session = new ItemSession(loaded, window, globalInput, saveDirectory, logger, router);
             window.setSession(session);
 
-            double[] position = initialItemPosition(loaded, layerIndex(loaded), window);
-            window.placeAt(position[0], position[1]);
+            // 有上次保存的位置与翻转状态时优先恢复，否则采用初始位置
+            if (session.hasStoredPosition()) {
+                window.placeAt(session.storedX(), session.storedY());
+            } else {
+                double[] position = initialItemPosition(loaded, layerIndex(loaded), window);
+                window.placeAt(position[0], position[1]);
+            }
+            window.setFlipX(session.storedFlipX());
             window.show();
             session.load();
 
@@ -363,9 +389,158 @@ public final class EntityRuntime {
                 : session.descriptor().defaultScale();
             session.window().setScale(scale);
             session.window().setAlwaysOnTop(settings.alwaysOnTop());
+            session.window().setDebug(settings.isDebugEnabled());
         } catch (Throwable t) {
             log("应用设置失败 " + session.id() + "：" + t);
         }
+    }
+
+    /**
+     * 复位运行中的实体
+     * 重新创建所有运行宠物的实体实例与物品会话，并把窗口摆回各自的初始位置。
+     * 保留窗口与加载数据，适合调试模式快速恢复初始状态
+     */
+    public void resetEntities() {
+        if (!running) {
+            return;
+        }
+        router.dropPending();
+
+        // 复位宠物：卸载旧实体，保持窗口并重建会话，再摆回初始位置
+        List<PetSession> resetPets = new ArrayList<>();
+        int petIndex = 0;
+        for (PetSession old : List.copyOf(petSessions)) {
+            LoadedEntity loaded = old.loaded;
+            EntityWindow window = old.window();
+            old.unloadForReset();
+            // 复位时同时清空宿主保存的位置、翻转与计数信息
+            old.resetBasicState();
+            PetSession replacement = null;
+            try {
+                replacement = new PetSession(loaded, window, globalInput, saveDirectory, logger, router);
+                window.setSession(replacement);
+                double[] position = initialPosition(petIndex, window);
+                window.placeAt(position[0], position[1]);
+                window.setFlipX(false);
+                replacement.load();
+                resetPets.add(replacement);
+                petIndex++;
+            } catch (Throwable t) {
+                log("复位宠物失败 " + old.id() + "：" + rootMessage(t));
+                if (replacement != null) {
+                    try {
+                        replacement.close();
+                    } catch (Throwable ignored) {
+                        // 清理失败不向外抛出
+                    }
+                } else {
+                    try {
+                        window.close();
+                    } catch (Throwable ignored) {
+                        // 清理失败不向外抛出
+                    }
+                }
+                closeEntity(loaded);
+            }
+        }
+        petSessions.clear();
+        petSessions.addAll(resetPets);
+
+        // 复位物品：保持窗口重建会话，失败时从目录移除
+        Map<String, ItemSession> resetItems = new LinkedHashMap<>();
+        for (Map.Entry<String, ItemSession> entry : List.copyOf(activeItems.entrySet())) {
+            ItemSession old = entry.getValue();
+            LoadedEntity loaded = old.loaded;
+            EntityWindow window = old.window();
+            old.unloadForReset();
+            // 复位时同时清空宿主保存的位置、翻转与计数信息
+            old.resetBasicState();
+            ItemSession replacement = null;
+            try {
+                replacement = new ItemSession(loaded, window, globalInput, saveDirectory, logger, router);
+                window.setSession(replacement);
+                resetItems.put(entry.getKey(), replacement);
+            } catch (Throwable t) {
+                log("复位物品失败 " + old.id() + "：" + rootMessage(t));
+                if (replacement != null) {
+                    try {
+                        replacement.close();
+                    } catch (Throwable ignored) {
+                        // 清理失败不向外抛出
+                    }
+                } else {
+                    try {
+                        window.close();
+                    } catch (Throwable ignored) {
+                        // 清理失败不向外抛出
+                    }
+                }
+                itemCatalog.remove(entry.getKey());
+                closeEntity(loaded);
+            }
+        }
+        activeItems.clear();
+        activeItems.putAll(resetItems);
+
+        // 按物品目录顺序重新计算各层初始位置并加载新会话
+        int backgroundIndex = 0;
+        int overlayIndex = 0;
+        List<String> failedItems = new ArrayList<>();
+        for (LoadedEntity catalogItem : List.copyOf(itemCatalog.values())) {
+            ItemSession session = activeItems.get(catalogItem.id());
+            if (session == null) {
+                continue;
+            }
+            boolean background = catalogItem.itemDescriptor().layer() == EntityLayer.BACKGROUND;
+            int index = background ? backgroundIndex++ : overlayIndex++;
+            double[] position = initialItemPosition(catalogItem, index, session.window());
+            session.window().placeAt(position[0], position[1]);
+            session.window().setFlipX(false);
+            try {
+                session.load();
+            } catch (Throwable t) {
+                log("复位物品加载失败 " + catalogItem.id() + "：" + rootMessage(t));
+                failedItems.add(catalogItem.id());
+            }
+        }
+        for (String id : failedItems) {
+            ItemSession failed = activeItems.remove(id);
+            if (failed != null) {
+                try {
+                    failed.close();
+                } catch (Throwable ignored) {
+                    // 清理失败不向外抛出
+                }
+            }
+            closeEntity(itemCatalog.remove(id));
+        }
+
+        router.flush();
+        applyZOrder();
+        notifyListeners();
+        log("已复位运行实体：宠物 " + petSessions.size() + " 只、物品 " + activeItems.size() + " 个");
+    }
+
+    /**
+     * 清除运行实体的存档数据
+     * 只清空当前正在运行宠物与已放置物品的存档文件与内存数据，不触碰未运行实体，
+     * 返回被清除的实体数量
+     */
+    public int clearRunningStorage() {
+        if (!running) {
+            return 0;
+        }
+        int cleared = 0;
+        for (PetSession session : List.copyOf(petSessions)) {
+            session.clearStorage();
+            cleared++;
+        }
+        for (ItemSession session : List.copyOf(activeItems.values())) {
+            session.clearStorage();
+            cleared++;
+        }
+        log("已清除 " + cleared + " 个运行实体的存档数据");
+        return cleared;
     }
 
     /**

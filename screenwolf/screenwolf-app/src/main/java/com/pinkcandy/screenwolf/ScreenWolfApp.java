@@ -19,7 +19,6 @@ import javafx.scene.control.Label;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -75,8 +74,6 @@ public final class ScreenWolfApp extends Application {
     private TrayService tray;
     // 调试输出窗口，按需创建
     private DebugStage debugStage;
-    // 当前打开的物品窗口，按需创建；开始游戏或修改设置后需要先关闭
-    private ItemStage itemStage;
     // 实体 jar 目录，负责扫描与加载宠物与物品
     private EntityDirectory entityDirectory;
     // 实体运行时，驱动所有已启动的宠物与物品
@@ -98,12 +95,14 @@ public final class ScreenWolfApp extends Application {
 
     // 开始或结束游戏的按钮
     private Button startButton;
-    // 打开宠物管理窗口的按钮
-    private Button petsButton;
-    // 打开物品窗口的按钮
-    private Button itemsButton;
+    // 打开桌面实体窗口的按钮
+    private Button entitiesButton;
     // 打开设置窗口的按钮
     private Button settingsButton;
+    // 调试模式下的复位按钮
+    private Button resetButton;
+    // 调试模式下的清除运行实体数据按钮
+    private Button clearDataButton;
 
     /**
      * 启动应用
@@ -139,8 +138,7 @@ public final class ScreenWolfApp extends Application {
             tray = new TrayService(
                 this::showManager,
                 this::toggleGame,
-                this::openPetsFromTray,
-                this::openItemsFromTray,
+                this::openEntitiesFromTray,
                 this::openSettingsFromTray,
                 this::openDebugFromTray,
                 this::quit
@@ -150,6 +148,7 @@ public final class ScreenWolfApp extends Application {
         } catch (RuntimeException e) {
             tray = null;
         }
+        refreshStartButtonState();
 
         // 宠物窗口的属主不显示内容，只为稳定窗口层叠顺序
         petOwner = createPetOwner();
@@ -285,30 +284,21 @@ public final class ScreenWolfApp extends Application {
      * 按调试开关决定是否加入调试按钮
      */
     private Node createActions() {
+        resetButton = null;
+        clearDataButton = null;
         startButton = Ui.primary(Lang.t("开始游戏", "Start game"), null, Ui.ICON_LARGE);
         startButton.getStyleClass().add("big-button");
         startButton.setPrefHeight(Ui.ICON_LARGE);
         startButton.setMaxWidth(Double.MAX_VALUE);
         startButton.setOnAction(event -> toggleGame());
 
-        petsButton = Ui.secondary(Lang.t("宠物", "Pets"), null, Ui.ICON_LARGE);
-        petsButton.getStyleClass().addAll("big-button", "pets-button");
-        petsButton.setPrefHeight(Ui.ICON_LARGE);
-        petsButton.setMaxWidth(Double.MAX_VALUE);
-        petsButton.setOnAction(event -> openPets());
+        entitiesButton = Ui.secondary(Lang.t("桌面实体", "Desktop entities"), null, Ui.ICON_LARGE);
+        entitiesButton.getStyleClass().addAll("big-button", "pets-button");
+        entitiesButton.setPrefHeight(Ui.ICON_LARGE);
+        entitiesButton.setMaxWidth(Double.MAX_VALUE);
+        entitiesButton.setOnAction(event -> openEntities());
 
-        itemsButton = Ui.secondary(Lang.t("物品", "Items"), null, Ui.ICON_LARGE);
-        itemsButton.getStyleClass().addAll("big-button", "pets-button");
-        itemsButton.setPrefHeight(Ui.ICON_LARGE);
-        itemsButton.setMaxWidth(Double.MAX_VALUE);
-        itemsButton.setOnAction(event -> openItems());
-
-        HBox entityRow = new HBox(12, petsButton, itemsButton);
-        entityRow.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(petsButton, Priority.ALWAYS);
-        HBox.setHgrow(itemsButton, Priority.ALWAYS);
-
-        VBox bigColumn = new VBox(12, startButton, entityRow);
+        VBox bigColumn = new VBox(12, startButton, entitiesButton);
         bigColumn.setMaxWidth(Double.MAX_VALUE);
 
         settingsButton = Ui.ghost(Lang.t("设置", "Settings"), "gear", Ui.ICON_BUTTON);
@@ -317,9 +307,26 @@ public final class ScreenWolfApp extends Application {
 
         Button debugButton = null;
         if (settings != null && settings.isDebugEnabled()) {
-            debugButton = Ui.ghost(Lang.t("调试", "Debug"), "wrench", Ui.ICON_BUTTON);
+            debugButton = Ui.ghost(Lang.t("日志", "Log"), "wrench", Ui.ICON_BUTTON);
             debugButton.getStyleClass().add("small-button");
             debugButton.setOnAction(event -> openDebug());
+
+            resetButton = Ui.ghost(Lang.t("复位", "Reset"), null);
+            resetButton.getStyleClass().add("small-button");
+            resetButton.setDisable(!running);
+            resetButton.setOnAction(event -> {
+                if (runtime != null) {
+                    runtime.resetEntities();
+                }
+            });
+            clearDataButton = Ui.ghost(Lang.t("清除数据", "Clear data"), null);
+            clearDataButton.getStyleClass().add("small-button");
+            clearDataButton.setDisable(!running);
+            clearDataButton.setOnAction(event -> {
+                if (runtime != null) {
+                    runtime.clearRunningStorage();
+                }
+            });
         }
 
         Button exitButton = Ui.ghost(Lang.t("退出", "Exit"), "power", Ui.ICON_BUTTON);
@@ -333,6 +340,14 @@ public final class ScreenWolfApp extends Application {
 
         VBox actions = new VBox(12, bigColumn, smallRow);
         actions.setMaxWidth(Double.MAX_VALUE);
+        if (resetButton != null && clearDataButton != null) {
+            // 调试模式额外提供复位与清除运行实体数据按钮
+            HBox debugTools = new HBox(8, resetButton, clearDataButton);
+            debugTools.setAlignment(Pos.CENTER_LEFT);
+            actions.getChildren().add(debugTools);
+        }
+        // 没有启用任何实体时开始游戏按钮不可用
+        refreshStartButtonState();
         return actions;
     }
 
@@ -364,9 +379,9 @@ public final class ScreenWolfApp extends Application {
 
     /**
      * 开始游戏
-     * 加载 entities 目录中的全部实体 jar，筛出已启用的宠物后交给运行时启动，
-     * 同时把全部物品交给运行时作为可放置目录，由设置决定哪些物品默认放置。
-     * 没有可用宠物或所有宠物都加载失败时弹窗提示并释放已加载实体，成功启动后按设置收起管理窗口。
+     * 加载 entities 目录中的全部实体 jar，按保存的加载顺序启动已启用的宠物与物品。
+     * 只要存在任意启用的实体就可以开始游戏；全部实体都未启用时提示并释放已加载实体，
+     * 成功启动后按设置收起管理窗口。
      */
     private void startGame() {
         if (entityDirectory == null) {
@@ -376,48 +391,41 @@ public final class ScreenWolfApp extends Application {
         }
         long startedAt = System.nanoTime();
         EntityDirectory.LoadReport report = entityDirectory.loadAll();
-        if (report.pets().isEmpty()) {
-            String detail = report.errors().isEmpty()
-                ? Lang.t(
-                    "请先打开“宠物”窗口，添加宠物 jar。宠物 jar 需要包含 pet.properties。",
-                    "Open the Pets window and add a pet jar. The jar must contain pet.properties."
-                )
-                : String.join("\n", report.errors());
-            report.entities().forEach(LoadedEntity::close);
-            showAlert(
-                report.errors().isEmpty() ? Alert.AlertType.INFORMATION : Alert.AlertType.ERROR,
-                Lang.t("还没有可用的宠物", "No pets available"),
-                detail
-            );
-            return;
-        }
 
         runtime.stop();
+        // 按用户手动调整或自动排序后的实体加载顺序启动实体
+        List<LoadedEntity> ordered = EntityDirectory.orderBy(report.entities(), settings.entityOrder());
         List<LoadedEntity> selectedPets = new java.util.ArrayList<>();
-        for (LoadedEntity pet : report.pets()) {
-            if (settings.isPetEnabled(pet.id(), pet.petDescriptor().defaultEnabled())) {
-                selectedPets.add(pet);
-            } else {
-                pet.close();
+        List<LoadedEntity> items = new java.util.ArrayList<>();
+        for (LoadedEntity entity : ordered) {
+            if (entity.isPet()) {
+                if (settings.isPetEnabled(entity.id(), entity.petDescriptor().defaultEnabled())) {
+                    selectedPets.add(entity);
+                } else {
+                    entity.close();
+                }
+            } else if (entity.isItem()) {
+                items.add(entity);
             }
         }
-        List<LoadedEntity> items = new java.util.ArrayList<>(report.items());
-        if (selectedPets.isEmpty()) {
+        long enabledItemCount = items.stream()
+            .filter(item -> settings.isItemEnabled(item.id(), item.itemDescriptor().defaultEnabled()))
+            .count();
+        if (selectedPets.isEmpty() && enabledItemCount == 0) {
             items.forEach(LoadedEntity::close);
             String detail = report.errors().isEmpty()
                 ? Lang.t(
-                    "请打开“宠物”窗口，勾选至少一只要游玩的宠物。",
-                    "Open the Pets window and enable at least one pet."
+                    "请在“桌面实体”窗口勾选至少一个实体。",
+                    "Enable at least one entity in the Desktop entities window."
                 )
                 : String.join("\n", report.errors());
-            showAlert(Alert.AlertType.INFORMATION, Lang.t("没有启用任何宠物", "No pets enabled"), detail);
+            showAlert(Alert.AlertType.INFORMATION, Lang.t("没有启用任何实体", "No entities enabled"), detail);
+            refreshStartButtonState();
             return;
         }
 
-        // 开始游戏前关闭物品窗口，游戏运行期间物品窗口不可用
-        closeItemStage();
         List<String> failures = runtime.start(selectedPets, items, settings, petOwner != null ? petOwner : manager);
-        if (runtime.count() == 0) {
+        if (runtime.count() == 0 && runtime.itemCount() == 0) {
             runtime.stop();
             setRunning(false);
             showAlert(Alert.AlertType.ERROR, Lang.t("加载失败", "Load failed"), String.join("\n", failures));
@@ -474,16 +482,69 @@ public final class ScreenWolfApp extends Application {
             startButton.setText(value ? Lang.t("结束游戏", "End game") : Lang.t("开始游戏", "Start game"));
         }
         settingsButton.setDisable(value);
-        petsButton.setDisable(value);
-        // 物品窗口只在游戏未运行时可用
-        if (itemsButton != null) {
-            itemsButton.setDisable(value);
+        // 桌面实体窗口只在游戏未运行时可用
+        if (entitiesButton != null) {
+            entitiesButton.setDisable(value);
+        }
+        // 复位与清除数据只作用于运行中的实体
+        if (resetButton != null) {
+            resetButton.setDisable(!value);
+        }
+        if (clearDataButton != null) {
+            clearDataButton.setDisable(!value);
         }
 
         // 同步托盘菜单中的开始或结束状态
         if (tray != null) {
             tray.setGameRunning(value);
         }
+        refreshStartButtonState();
+    }
+
+    /**
+     * 刷新开始游戏按钮状态
+     * 游戏运行期间按钮保持可用（用于结束游戏）；未运行时只有在存在启用实体时才可用。
+     * 同时把是否可开始同步给托盘菜单
+     */
+    private void refreshStartButtonState() {
+        if (startButton == null) {
+            return;
+        }
+        boolean canStart = hasEnabledEntity();
+        startButton.setDisable(!running && !canStart);
+        if (tray != null) {
+            tray.setCanStart(canStart);
+        }
+    }
+
+    /**
+     * 判断是否存在启用的实体
+     * 扫描实体目录，只要有一个启用状态的宠物或物品就返回真；检查完释放本次加载的实体
+     */
+    private boolean hasEnabledEntity() {
+        if (entityDirectory == null || settings == null) {
+            return false;
+        }
+        EntityDirectory.LoadReport report = entityDirectory.loadAll();
+        boolean enabled = false;
+        try {
+            for (LoadedEntity entity : report.entities()) {
+                if (entity.isPet()) {
+                    if (settings.isPetEnabled(entity.id(), entity.petDescriptor().defaultEnabled())) {
+                        enabled = true;
+                        break;
+                    }
+                } else if (entity.isItem()) {
+                    if (settings.isItemEnabled(entity.id(), entity.itemDescriptor().defaultEnabled())) {
+                        enabled = true;
+                        break;
+                    }
+                }
+            }
+        } finally {
+            report.entities().forEach(LoadedEntity::close);
+        }
+        return enabled;
     }
 
     /**
@@ -505,8 +566,6 @@ public final class ScreenWolfApp extends Application {
                 boolean previousHideSubtitle = settings.hideSubtitle();
                 String previousCss = settings.customCss();
                 settings = updated;
-                // 物品窗口持有旧设置对象，设置变化后关闭并丢弃，下次打开时重新创建
-                closeItemStage();
                 if (runtime != null) {
                     runtime.applySettings(updated);
                 }
@@ -543,66 +602,30 @@ public final class ScreenWolfApp extends Application {
     }
 
     /**
-     * 打开宠物窗口
-     * 用于添加、删除与启用宠物 jar
+     * 打开桌面实体窗口
+     * 统一管理宠物与物品的启用、导入、删除与加载顺序，只在游戏未运行时可用
      */
-    private void openPets() {
-        if (entityDirectory == null || settings == null) {
+    private void openEntities() {
+        if (entityDirectory == null || settings == null || running) {
             return;
         }
-        new PetsStage(
+        new EntityStage(
             manager,
             entityDirectory,
             settings,
             dataDirectory.resolve("settings.properties")
         ).show();
+        // 实体启用状态或增删可能已变化，返回后刷新开始游戏按钮
+        refreshStartButtonState();
     }
 
     /**
-     * 从托盘打开宠物窗口
-     * 先显示管理窗口，再打开宠物管理窗口
+     * 从托盘打开桌面实体窗口
+     * 先显示管理窗口，再打开桌面实体窗口
      */
-    private void openPetsFromTray() {
+    private void openEntitiesFromTray() {
         showManager();
-        openPets();
-    }
-
-    /**
-     * 打开物品窗口
-     * 窗口非模态，只在游戏未运行时可用；重复打开时先关闭旧窗口再创建新窗口，保证使用最新设置
-     */
-    private void openItems() {
-        if (entityDirectory == null || settings == null || running) {
-            return;
-        }
-        closeItemStage();
-        itemStage = new ItemStage(
-            manager,
-            entityDirectory,
-            settings,
-            dataDirectory.resolve("settings.properties")
-        );
-        itemStage.show();
-    }
-
-    /**
-     * 关闭物品窗口
-     * 隐藏当前物品窗口并清空引用，窗口隐藏事件会释放列表展示实体
-     */
-    private void closeItemStage() {
-        if (itemStage != null) {
-            itemStage.hide();
-            itemStage = null;
-        }
-    }
-
-    /**
-     * 从托盘打开物品窗口
-     * 先显示管理窗口，再打开物品窗口
-     */
-    private void openItemsFromTray() {
-        showManager();
-        openItems();
+        openEntities();
     }
 
     /**
@@ -686,7 +709,6 @@ public final class ScreenWolfApp extends Application {
         watchdog.start();
 
         runQuietly(animationTimer::stop);
-        runQuietly(this::closeItemStage);
         runQuietly(() -> {
             if (runtime != null) {
                 runtime.stop();

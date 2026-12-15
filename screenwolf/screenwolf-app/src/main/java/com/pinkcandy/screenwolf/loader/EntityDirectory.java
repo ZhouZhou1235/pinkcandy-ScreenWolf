@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -124,8 +125,43 @@ public final class EntityDirectory {
                 errors.add(e.getMessage());
             }
         }
-        entities.sort(Comparator.comparing(LoadedEntity::name, String.CASE_INSENSITIVE_ORDER));
+        sortByName(entities);
         return new LoadReport(List.copyOf(entities), List.copyOf(errors));
+    }
+
+    /**
+     * 按名称排序
+     * 使用中文排序规则，按拼音字母正序排列（如“蓝狗”在“玩具骨头”前），
+     * 名称相同时再按实体 id 忽略大小写排序
+     */
+    public static void sortByName(List<LoadedEntity> entities) {
+        if (entities == null || entities.size() <= 1) {
+            return;
+        }
+        Collator collator = Collator.getInstance(Locale.CHINA);
+        entities.sort((a, b) -> {
+            int result = collator.compare(a.name(), b.name());
+            return result != 0 ? result : a.id().compareToIgnoreCase(b.id());
+        });
+    }
+
+    /**
+     * 按自定义顺序排列实体
+     * order 中出现的 id 按列表顺序排在前方，未出现在 order 中的实体保持原有顺序排在后面
+     */
+    public static List<LoadedEntity> orderBy(List<LoadedEntity> entities, List<String> order) {
+        if (entities == null || entities.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Integer> index = new HashMap<>();
+        if (order != null) {
+            for (int i = 0; i < order.size(); i++) {
+                index.putIfAbsent(order.get(i), i);
+            }
+        }
+        List<LoadedEntity> sorted = new ArrayList<>(entities);
+        sorted.sort(Comparator.comparingInt(entity -> index.getOrDefault(entity.id(), Integer.MAX_VALUE)));
+        return sorted;
     }
 
     /**

@@ -3,12 +3,13 @@ package com.pinkcandy.screenwolf;
 /**
  * 程序元信息
  *
- * 集中提供名称、标语、作者与版本号。
- * <p>管理窗口、托盘与日志共用这里的取值，其中名称类文案会经过 Lang 切换语言。</p>
+ * 集中提供名称、标语、作者与系统版本号。
+ * <p>管理窗口、托盘、日志与实体描述共用这里的版本；版本命名格式为 YYYY.MM_N，
+ * 例如 2026.12_1 表示 2026 年 12 月的第 1 次版本。</p>
  */
-final class AppInfo {
-    // 版本号，优先取 jar 清单中的实现版本，未打包时回落为 development
-    static final String VERSION = resolveVersion();
+public final class AppInfo {
+    // 系统版本号，优先取 jar 清单中的实现版本，未打包时回落到当前系统版本
+    public static final String VERSION = resolveVersion();
 
     /**
      * 创建实例

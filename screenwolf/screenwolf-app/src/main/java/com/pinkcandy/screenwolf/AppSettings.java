@@ -6,8 +6,10 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 
@@ -60,6 +62,8 @@ public final class AppSettings {
     private final Set<String> disabledItems = new LinkedHashSet<>();
     // 被用户手动放置的物品 id 集合，用于覆盖实体配置中的默认不放置
     private final Set<String> enabledItems = new LinkedHashSet<>();
+    // 实体的自定义加载顺序，保存实体 id 列表；越靠前越先加载
+    private final List<String> entityOrder = new ArrayList<>();
 
     /**
      * 读取设置
@@ -98,6 +102,12 @@ public final class AppSettings {
         readIds(properties.getProperty("enabledPets", ""), settings.enabledPets);
         readIds(properties.getProperty("disabledItems", ""), settings.disabledItems);
         readIds(properties.getProperty("enabledItems", ""), settings.enabledItems);
+        for (String id : properties.getProperty("entityOrder", "").split(",")) {
+            String trimmed = id.strip();
+            if (!trimmed.isEmpty() && !settings.entityOrder.contains(trimmed)) {
+                settings.entityOrder.add(trimmed);
+            }
+        }
         return settings;
     }
 
@@ -138,6 +148,7 @@ public final class AppSettings {
         properties.setProperty("enabledPets", String.join(",", enabledPets));
         properties.setProperty("disabledItems", String.join(",", disabledItems));
         properties.setProperty("enabledItems", String.join(",", enabledItems));
+        properties.setProperty("entityOrder", String.join(",", entityOrder));
         try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             properties.store(writer, "ScreenWolf settings");
         }
@@ -469,6 +480,30 @@ public final class AppSettings {
         for (String id : itemIds) {
             if (id != null && !id.isBlank()) {
                 enabledItems.add(id);
+            }
+        }
+    }
+
+    /**
+     * 读取实体加载顺序
+     * 返回自定义的实体 id 顺序列表，列表为空表示按默认名称顺序加载
+     */
+    public List<String> entityOrder() {
+        return List.copyOf(entityOrder);
+    }
+
+    /**
+     * 设置实体加载顺序
+     * 用给定 id 列表整体替换，空值与重复 id 会被忽略
+     */
+    public void setEntityOrder(Collection<String> ids) {
+        entityOrder.clear();
+        if (ids == null) {
+            return;
+        }
+        for (String id : ids) {
+            if (id != null && !id.isBlank() && !entityOrder.contains(id)) {
+                entityOrder.add(id);
             }
         }
     }

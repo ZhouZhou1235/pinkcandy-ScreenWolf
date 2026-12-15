@@ -1,5 +1,6 @@
 package com.pinkcandy.screenwolf.loader;
 
+import com.pinkcandy.screenwolf.AppInfo;
 import com.pinkcandy.screenwolf.api.PetApi;
 import com.pinkcandy.screenwolf.api.animation.AnimationClip;
 import com.pinkcandy.screenwolf.api.entity.Entity;
@@ -64,12 +65,12 @@ final class EntityLoader {
                 throw new EntityLoadException(fileName + "：缺少 pet.properties 或 item.properties");
             }
             Properties properties = manifest.properties();
-            validateSchema(properties, manifest.entry(), fileName);
 
             EntityKind kind = resolveKind(properties, manifest.entry(), fileName);
             String id = text(properties, "id", source.defaultId());
             String name = text(properties, "name", id);
-            String version = text(properties, "version", "0.0.0");
+            // 所有实体的版本统一使用宿主系统版本
+            String version = AppInfo.VERSION;
             String author = text(properties, "author", "");
             String description = text(properties, "description", "");
             int scale = clamp(parseInt(properties.getProperty("scale"), 1), 1, 8);
@@ -200,7 +201,6 @@ final class EntityLoader {
             try {
                 descriptor = kind == EntityKind.ITEM
                     ? new ItemDescriptor(
-                        PetApi.VERSION,
                         id,
                         name,
                         version,
@@ -220,7 +220,6 @@ final class EntityLoader {
                         )
                     )
                     : new PetDescriptor(
-                        PetApi.VERSION,
                         id,
                         name,
                         version,
@@ -369,23 +368,6 @@ final class EntityLoader {
             throw new EntityLoadException(fileName + "：精灵表 " + animation + " 没有可用帧");
         }
         return frames;
-    }
-
-    /**
-     * 校验配置版本
-     * 校验清单的 schema，缺失或与当前 API 版本不一致时拒绝加载
-     */
-    private static void validateSchema(Properties properties, String manifestEntry, String fileName)
-        throws EntityLoadException {
-        int schema = parseInt(properties.getProperty("schema"), 0);
-        if (schema == 0) {
-            throw new EntityLoadException(fileName + "：" + manifestEntry + " 缺少 schema=" + PetApi.VERSION);
-        }
-        if (schema != PetApi.VERSION) {
-            throw new EntityLoadException(
-                fileName + "：API 版本不匹配（需要 " + PetApi.VERSION + "，实际 " + schema + "）"
-            );
-        }
     }
 
     /**

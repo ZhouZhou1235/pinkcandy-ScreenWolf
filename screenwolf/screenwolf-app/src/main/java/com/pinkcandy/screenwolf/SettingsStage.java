@@ -134,9 +134,9 @@ final class SettingsStage {
         customCssArea.setMaxWidth(320);
 
         languageBox = new ComboBox<>();
-        languageBox.getItems().addAll("简体中文", "繁體中文", "English");
+        languageBox.getItems().addAll("简体中文", "繁體中文", "English", "日本語", "한국어");
         languageBox.setValue(languageLabel(Lang.current()));
-        languageBox.setPrefWidth(150);
+        languageBox.setPrefWidth(170);
 
         stage.initOwner(owner);
         stage.initModality(Modality.WINDOW_MODAL);
@@ -225,7 +225,7 @@ final class SettingsStage {
             Ui.divider(),
             settingRow(
                 Lang.t("调试", "Debug"),
-                Lang.t("启用调试窗口", "Enable the debug window"),
+                Lang.t("启用调试模式", "Enable debug mode"),
                 debugCheck
             ),
             Ui.divider(),
@@ -269,7 +269,7 @@ final class SettingsStage {
         // 设置内容放入滚动区域，高度不足时出现纵向滚动条
         VBox content = new VBox(
             18,
-            Ui.header("gear", Lang.t("设置", "Settings")),
+            Ui.headerPlain("gear", Lang.t("设置", "Settings")),
             settings
         );
         content.setPadding(new Insets(24, 24, 12, 24));
@@ -343,6 +343,8 @@ final class SettingsStage {
         return switch (code) {
             case Lang.ZH_HANT -> "繁體中文";
             case Lang.EN -> "English";
+            case Lang.JA -> "日本語";
+            case Lang.KO -> "한국어";
             default -> "简体中文";
         };
     }
@@ -355,6 +357,8 @@ final class SettingsStage {
         return switch (label) {
             case "繁體中文" -> Lang.ZH_HANT;
             case "English" -> Lang.EN;
+            case "日本語" -> Lang.JA;
+            case "한국어" -> Lang.KO;
             default -> Lang.ZH_HANS;
         };
     }
@@ -379,6 +383,7 @@ final class SettingsStage {
         updated.setEnabledPetIds(originalSettings.enabledPetIds());
         updated.setDisabledItemIds(originalSettings.disabledItemIds());
         updated.setEnabledItemIds(originalSettings.enabledItemIds());
+        updated.setEntityOrder(originalSettings.entityOrder());
         try {
             updated.save(settingsFile);
         } catch (IOException e) {

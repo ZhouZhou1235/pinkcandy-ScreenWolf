@@ -15,6 +15,7 @@ import javafx.scene.image.Image;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
@@ -24,6 +25,7 @@ import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -50,6 +52,10 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     private final Canvas canvas;
     // 画布绘图上下文，重绘时先清屏再画
     private final GraphicsContext graphics;
+    // 调试覆盖画布，位于动画画布上层，绘制边框与实时信息
+    private final Canvas overlay;
+    // 调试覆盖画布绘图上下文
+    private final GraphicsContext overlayGraphics;
     // 动画名到已解码帧序列的映射，保持声明顺序
     private final Map<String, List<Image>> animations = new LinkedHashMap<>();
     // 动画名到播放参数的映射，来自实体描述
@@ -81,6 +87,8 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     private double scale;
     // 是否置顶，show 与设置变更时写入舞台
     private boolean alwaysOnTop;
+    // 是否显示调试边框与信息
+    private boolean debug;
     // 指针是否停在实体窗口内
     private boolean pointerInside;
     // 是否已关闭，关闭后不再转发事件
@@ -97,12 +105,20 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
      * 描述里的默认动画缺失时改用第一个可用动画；尺寸取该动画首帧，所有帧共用同一网格。
      * 非交互物品会关闭根容器的鼠标事件响应，只保留动画显示。
      */
-    EntityWindow(LoadedEntity entity, Window owner, double scale, boolean alwaysOnTop, GlobalInput globalInput) {
+    EntityWindow(
+        LoadedEntity entity,
+        Window owner,
+        double scale,
+        boolean alwaysOnTop,
+        boolean debugEnabled,
+        GlobalInput globalInput
+    ) {
         this.entity = entity;
         this.globalInput = globalInput;
         this.clips = entity.descriptor().animations();
         this.scale = Math.max(0.25, scale);
         this.alwaysOnTop = alwaysOnTop;
+        this.debug = debugEnabled;
         decodeFrames();
 
         String defaultAnimation = entity.descriptor().defaultAnimation();
@@ -118,8 +134,12 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         this.graphics = canvas.getGraphicsContext2D();
         // 实体动画是像素画，必须最近邻采样，缩放后不能出现平滑模糊
         this.graphics.setImageSmoothing(false);
+        this.overlay = new Canvas();
+        this.overlayGraphics = overlay.getGraphicsContext2D();
+        // 调试层不拦截鼠标事件
+        this.overlay.setMouseTransparent(true);
 
-        this.root = new StackPane(canvas);
+        this.root = new StackPane(canvas, overlay);
         this.root.setStyle("-fx-background-color: transparent;");
 
         this.windowTitle = entity.name() + " (" + entity.id() + ")";
@@ -323,6 +343,8 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         }
         List<Image> frames = animations.get(currentAnimation);
         if (frames == null || frames.size() <= 1) {
+            // 单帧动画也要刷新调试信息，保证位置等实时变化
+            redrawDebug();
             return;
         }
         AnimationClip clip = clips.get(currentAnimation);
@@ -345,6 +367,7 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             frameIndex = next;
             redraw();
         }
+        redrawDebug();
     }
 
     /**
@@ -356,9 +379,54 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         double height = frameHeight * scale;
         canvas.setWidth(width);
         canvas.setHeight(height);
+        overlay.setWidth(width);
+        overlay.setHeight(height);
         stage.setWidth(width);
         stage.setHeight(height);
         redraw();
+        redrawDebug();
+    }
+
+    /**
+     * 设置调试显示
+     * 开启后为实体绘制边框并实时显示 id、位置与当前动画；关闭后清空调试层
+     */
+    void setDebug(boolean value) {
+        if (debug == value) {
+            return;
+        }
+        debug = value;
+        redrawDebug();
+    }
+
+    /**
+     * 重绘调试层
+     * 在实体窗口上层绘制整窗边框与左上角信息条，信息包括实体 id、窗口坐标与当前动画
+     */
+    private void redrawDebug() {
+        double width = overlay.getWidth();
+        double height = overlay.getHeight();
+        overlayGraphics.clearRect(0, 0, width, height);
+        if (!debug || width <= 0 || height <= 0) {
+            return;
+        }
+        double stripHeight = Math.min(height, 38);
+        overlayGraphics.setFill(Color.rgb(0, 0, 0, 0.68));
+        overlayGraphics.fillRect(0, 0, width, stripHeight);
+        overlayGraphics.setFill(Color.WHITE);
+        overlayGraphics.setFont(Font.font("Consolas", 11));
+        overlayGraphics.fillText(entity.id(), 4, 13);
+        String info = String.format(
+            Locale.ROOT,
+            "x:%d y:%d %s",
+            Math.round(x()),
+            Math.round(y()),
+            currentAnimation == null ? "-" : currentAnimation
+        );
+        overlayGraphics.fillText(info, 4, 28);
+        overlayGraphics.setStroke(Color.web("#00E676"));
+        overlayGraphics.setLineWidth(2);
+        overlayGraphics.strokeRect(1, 1, Math.max(0, width - 2), Math.max(0, height - 2));
     }
 
     /**
@@ -485,6 +553,7 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         double y = Math.max(bounds.getMinY(), Math.min(screenY, maxY));
         stage.setX(x);
         stage.setY(y);
+        redrawDebug();
         if (DEBUG_INPUT) {
             System.out.println("[entity-window] " + entity.id() + " -> " + x + "," + y);
         }
@@ -546,8 +615,8 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     }
 
     /**
-     * 取屏幕工作区
-     * 返回窗口所在屏幕的工作区，供实体限制自身活动范围
+     * 取实体活动范围
+     * 返回窗口所在屏幕的完整范围，供实体以窗口边缘贴住屏幕边缘为停止边界
      */
     @Override
     public ScreenArea workArea() {
@@ -613,22 +682,24 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         double maxX = -Double.MAX_VALUE;
         double maxY = -Double.MAX_VALUE;
         for (Screen screen : Screen.getScreens()) {
-            Rectangle2D bounds = screen.getVisualBounds();
+            // 使用完整屏幕范围而不是去掉任务栏的工作区，让窗口边缘可以贴到屏幕边缘
+            Rectangle2D bounds = screen.getBounds();
             minX = Math.min(minX, bounds.getMinX());
             minY = Math.min(minY, bounds.getMinY());
             maxX = Math.max(maxX, bounds.getMaxX());
             maxY = Math.max(maxY, bounds.getMaxY());
         }
         if (minX == Double.MAX_VALUE) {
-            Rectangle2D bounds = Screen.getPrimary().getVisualBounds();
+            Rectangle2D bounds = Screen.getPrimary().getBounds();
             return bounds;
         }
         return new Rectangle2D(minX, minY, maxX - minX, maxY - minY);
     }
 
     /**
-     * 取当前屏幕工作区
-     * 取窗口所在屏幕的工作区，跨屏时取相交的第一块，坐标非有限时回退主屏
+     * 取当前屏幕范围
+     * 取窗口所在屏幕的完整范围，跨屏时取相交的第一块，坐标非有限时回退主屏；
+     * 实体移动边界以窗口边缘到达屏幕边缘为准
      */
     private Rectangle2D currentScreenBounds() {
         double windowX = Double.isFinite(x()) ? x() : 0;
@@ -639,8 +710,8 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             Math.max(1, width()),
             Math.max(1, height())
         )) {
-            return screen.getVisualBounds();
+            return screen.getBounds();
         }
-        return Screen.getPrimary().getVisualBounds();
+        return Screen.getPrimary().getBounds();
     }
 }

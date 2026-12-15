@@ -12,7 +12,6 @@ import java.util.List;
 public final class BuiltinEntities {
     // 内置实体登记表，顺序即加载顺序
     private static final List<BuiltinEntity> BUILTINS = List.of(
-        new BuiltinEntity("pet_demo", "builtin/pet_demo/", "小灰狼"),
         new BuiltinEntity("pet_skybluehound", "builtin/pet_skybluehound/", "蓝狗"),
         new BuiltinEntity("item_toybone", "builtin/item_toybone/", "玩具骨头")
     );
