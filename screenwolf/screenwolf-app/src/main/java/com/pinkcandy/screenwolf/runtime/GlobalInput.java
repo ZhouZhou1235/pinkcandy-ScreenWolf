@@ -165,10 +165,25 @@ public final class GlobalInput implements AutoCloseable {
     }
 
     /**
+     * 写入指针坐标
+     * 首次读取直接记录，之后坐标变化时刷新活动时间
+     */
+    private void applyPointer(double x, double y) {
+        if (pointerKnown && (x != pointerX || y != pointerY)) {
+            // 没有系统钩子时，鼠标移动就是唯一的活动来源，避免被误判为长时间无操作
+            touch();
+        }
+        pointerX = x;
+        pointerY = y;
+        pointerKnown = true;
+    }
+
+    /**
      * 更新鼠标位置
      * 轮询一次鼠标坐标，并顺带刷新活动时间。
      * 系统钩子缺失时鼠标移动是唯一的活动信号，所以位置变化也记一次活动。
-     * AWT 读取不算便宜，非强制调用最多每 40ms 一次，并用 CAS 保证并发时只有一次真正读取。
+     * Linux 下优先使用 X11 的 XQueryPointer，其余情况回退到 AWT 读取。
+     * 非强制调用最多每 40ms 一次，并用 CAS 保证并发时只有一次真正读取。
      */
     public void updatePointer(boolean force) {
         long now = System.nanoTime();
@@ -180,16 +195,17 @@ public final class GlobalInput implements AutoCloseable {
             return;
         }
         try {
+            if (LinuxWindow.available()) {
+                double[] nativePosition = LinuxWindow.pointerPosition();
+                if (nativePosition != null) {
+                    applyPointer(nativePosition[0], nativePosition[1]);
+                    return;
+                }
+            }
             PointerInfo info = MouseInfo.getPointerInfo();
             if (info != null) {
                 Point point = info.getLocation();
-                if (pointerKnown && (point.x != pointerX || point.y != pointerY)) {
-                    // 没有系统钩子时，鼠标移动就是唯一的活动来源，避免被误判为长时间无操作
-                    touch();
-                }
-                pointerX = point.x;
-                pointerY = point.y;
-                pointerKnown = true;
+                applyPointer(point.x, point.y);
             }
         } catch (RuntimeException ignored) {
             // 无图形环境时保持上一次位置

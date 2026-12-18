@@ -89,9 +89,9 @@ public final class AppSettings {
             MAX_SPEED
         );
         settings.alwaysOnTop = Boolean.parseBoolean(properties.getProperty("alwaysOnTop", "true"));
-        settings.closeManagerOnStart = Boolean.parseBoolean(
+        settings.setCloseManagerOnStart(Boolean.parseBoolean(
             properties.getProperty("closeManagerOnStart", "false")
-        );
+        ));
         settings.debugEnabled = Boolean.parseBoolean(properties.getProperty("debugEnabled", "false"));
         settings.forceAdjust = Boolean.parseBoolean(properties.getProperty("forceAdjust", "false"));
         settings.hideSubtitle = Boolean.parseBoolean(properties.getProperty("hideSubtitle", "false"));
@@ -207,7 +207,8 @@ public final class AppSettings {
      * 返回开始游戏后是否自动关闭管理窗口
      */
     public boolean closeManagerOnStart() {
-        return closeManagerOnStart;
+        // Linux 没有托盘，开始游戏后必须保留管理窗口，否则用户无法再打开它
+        return closeManagerOnStart && !isLinux();
     }
 
     /**
@@ -215,7 +216,15 @@ public final class AppSettings {
      * 设置开始游戏后是否自动关闭管理窗口
      */
     public void setCloseManagerOnStart(boolean value) {
-        closeManagerOnStart = value;
+        // Linux 下该选项固定为不启用
+        closeManagerOnStart = !isLinux() && value;
+    }
+
+    /**
+     * 判断当前是否为 Linux 系统
+     */
+    static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
     }
 
     /**

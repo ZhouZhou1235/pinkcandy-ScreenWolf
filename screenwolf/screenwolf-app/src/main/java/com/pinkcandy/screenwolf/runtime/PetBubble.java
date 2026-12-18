@@ -1,5 +1,7 @@
 package com.pinkcandy.screenwolf.runtime;
 
+import com.pinkcandy.screenwolf.Fonts;
+
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
@@ -29,14 +31,16 @@ final class PetBubble implements AutoCloseable {
     private final Label label = new Label();
     // 自动隐藏计时器，每次重新显示都会重新计时
     private final PauseTransition hide = new PauseTransition(Duration.millis(3000));
-    // 气泡窗口标题，作为在 Windows 上查找并接管原生窗口的唯一标识
+    // 气泡窗口标题，作为在 Windows 与 Linux 上查找并接管原生窗口的唯一标识
     private final String windowTitle = "ScreenWolfBubble-" + System.identityHashCode(this);
-    // Windows 原生窗口句柄，未接管或非 Windows 平台为 0
+    // 原生窗口句柄：Windows 为 HWND，Linux 为 X11 Window，未接管时为 0
     private long nativeHandle;
     // 气泡显示期间周期性把气泡窗口重新置顶，避免被实体窗口盖住
     private final Timeline keepOnTop = new Timeline(new KeyFrame(Duration.millis(100), event -> {
         if (stage.isShowing() && nativeHandle != 0L) {
-            Win32Window.moveToTop(nativeHandle);
+            if (!Win32Window.moveToTop(nativeHandle)) {
+                LinuxWindow.raise(nativeHandle);
+            }
         }
     }));
 
@@ -68,7 +72,7 @@ final class PetBubble implements AutoCloseable {
 
         // 根容器保持透明，气泡背景由 Label 自己绘制
         StackPane root = new StackPane(label);
-        root.setStyle("-fx-background-color: transparent;");
+        root.setStyle("-fx-background-color: transparent; -fx-font-family: '" + Fonts.uiFamily() + "';");
         stage.setScene(new Scene(root, Color.TRANSPARENT));
         keepOnTop.setCycleCount(Timeline.INDEFINITE);
         hide.setOnFinished(event -> {
@@ -110,10 +114,19 @@ final class PetBubble implements AutoCloseable {
         stage.setX(x);
         stage.setY(y);
         Win32Window.release(nativeHandle);
-        nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
-        // 立即并把气泡保持在实体窗口之上，避免被宠物挡住
-        if (nativeHandle != 0L) {
-            Win32Window.moveToTop(nativeHandle);
+        if (Win32Window.available()) {
+            nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
+            // 立即并把气泡保持在实体窗口之上，避免被宠物挡住
+            if (nativeHandle != 0L) {
+                Win32Window.moveToTop(nativeHandle);
+            }
+        } else if (LinuxWindow.available()) {
+            nativeHandle = LinuxWindow.adopt(windowTitle, LinuxWindow.Role.BUBBLE);
+            if (nativeHandle != 0L) {
+                LinuxWindow.raise(nativeHandle);
+            }
+        } else {
+            nativeHandle = 0L;
         }
         keepOnTop.playFromStart();
 

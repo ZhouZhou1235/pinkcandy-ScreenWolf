@@ -51,7 +51,7 @@ final class DebugStage {
 
         output.setFocusTraversable(false);
         output.setStyle(
-            "-fx-font-family: 'Consolas', 'Cascadia Mono', 'Courier New', monospace;"
+            "-fx-font-family: '" + Fonts.monoFamily() + "';"
                 + " -fx-font-size: 13px;"
                 + " -fx-control-inner-background: #1E1E1E;"
                 + " -fx-background-color: #1E1E1E;"

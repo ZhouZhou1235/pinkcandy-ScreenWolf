@@ -1,5 +1,5 @@
 .root {
-    -fx-font-family: "SimHei", "黑体", sans-serif;
+    -fx-font-family: "SimHei", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei", "DejaVu Sans", sans-serif;
     -fx-font-size: 16px;
     -fx-text-fill: #1A1A1A;
 }
@@ -125,7 +125,7 @@
 .button {
     -fx-cursor: hand;
     -fx-font-size: 16px;
-    -fx-font-family: "SimHei", "黑体", sans-serif;
+    -fx-font-family: "Microsoft YaHei UI", "SimHei", "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei", "DejaVu Sans", sans-serif;
 }
 
 .primary-button {

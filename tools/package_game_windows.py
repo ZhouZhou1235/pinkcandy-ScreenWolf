@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""一键把 ScreenWolf 打包成免安装的 Windows 可执行程序。
+"""ScreenWolf Windows 打包脚本
 
-流程：
-    1. 读取 screenwolf/pom.xml 中的项目版本号
-    2. 用 Maven 构建主程序并收集运行时依赖
-    3. 确认主程序 jar 清单带有 Implementation-Version（保证程序内显示真实版本号）
-    4. 由 images/icon.png 生成 exe 图标
-    5. 调用 JDK 自带的 jpackage 生成 app-image（免安装目录，含内嵌 JRE）
-    6. 把整个目录压缩成可直接分发的 zip
-
-数据目录说明：
-    打包后的程序由 jpackage 启动器运行时，优先把数据放在程序目录旁的 data（免安装、
-    可整体拷贝迁移）；程序目录只读时自动改用 %LOCALAPPDATA%\\ScreenWolf\\data，
-    避免以任意工作目录启动或权限不足时无法创建 entities/save/logs 而导致实体加载失败。
-    仍可用 --data 参数、-Dscreenwolf.data 或 SCREENWOLF_DATA 覆盖。
-
+用途：调用 Maven 与 jpackage 生成免安装的 Windows 可执行程序。
 用法：
     python tools/package_game_windows.py
     python tools/package_game_windows.py --skip-build --no-zip
@@ -38,46 +25,31 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-# 项目根目录（tools 的上一级）
 ROOT = Path(__file__).resolve().parents[1]
-# Maven 聚合工程目录
 PROJECT_DIR = ROOT / "screenwolf"
-# 聚合 pom
 MAIN_POM = PROJECT_DIR / "pom.xml"
-# 主程序模块目录
 APP_MODULE_DIR = PROJECT_DIR / "screenwolf-app"
-# 主程序 jar 名（由 pom 的 finalName 决定）
 MAIN_JAR_NAME = "screenwolf.jar"
-# 主类
 MAIN_CLASS = "com.pinkcandy.screenwolf.Launcher"
-# 应用名，决定输出目录与 exe 文件名
 APP_NAME = "ScreenWolf"
-# 应用开发商与描述，写入 exe 属性
 APP_VENDOR = "pinkcandyzhou"
 APP_DESCRIPTION = "ScreenWolf - a desktop pet game by pinkcandyzhou"
-# 程序图标源文件
 ICON_PNG = APP_MODULE_DIR / "src" / "main" / "resources" / "images" / "icon.png"
-# 运行时镜像需要的最小 JDK 模块集合（由 jdeps 分析主程序与依赖得出）
 RUNTIME_MODULES = ("java.base", "java.desktop", "java.logging", "jdk.jfr")
-# 打包中间产物目录（已被 .gitignore 忽略）
 WORK_DIR = ROOT / "build" / "package-windows"
-# 最终产物目录（已被 .gitignore 忽略）
 ARTIFACT_DIR = ROOT / "artifacts"
 
 
 def log(message: str) -> None:
-    """打印带统一前缀的进度信息。"""
     print(f"[package] {message}", flush=True)
 
 
 def fail(message: str):
-    """打印错误并以非零状态退出。"""
     print(f"[package] 错误：{message}", file=sys.stderr, flush=True)
     raise SystemExit(1)
 
 
 def run(command: list, *, cwd: Path | None = None, env: dict | None = None) -> None:
-    """执行外部命令，失败时抛出带退出码的异常。"""
     printable = subprocess.list2cmdline([str(part) for part in command])
     log(f"执行：{printable}")
     result = subprocess.run([str(part) for part in command], cwd=str(cwd) if cwd else None, env=env)
@@ -86,12 +58,10 @@ def run(command: list, *, cwd: Path | None = None, env: dict | None = None) -> N
 
 
 def remove_tree(path: Path) -> None:
-    """删除目录树，自动去掉只读属性（jpackage 生成的 exe 带只读位）。"""
     if not path.exists():
         return
 
     def clear_readonly(function, target, _error):
-        # 只读文件在 Windows 上无法直接删除，先去掉只读位再重试
         os.chmod(target, stat.S_IWRITE)
         function(target)
 
@@ -102,7 +72,6 @@ def remove_tree(path: Path) -> None:
 
 
 def delete_old_app_image(app_image: Path) -> None:
-    """删除上一次生成的程序目录，若文件仍被占用则给出明确提示。"""
     try:
         remove_tree(app_image)
     except PermissionError as error:
@@ -110,7 +79,6 @@ def delete_old_app_image(app_image: Path) -> None:
 
 
 def read_project_version() -> str:
-    """从聚合 pom 读取项目版本号，例如 2026.12_1。"""
     try:
         root = ET.parse(MAIN_POM).getroot()
     except (OSError, ET.ParseError) as error:
@@ -122,7 +90,6 @@ def read_project_version() -> str:
 
 
 def to_dotted_version(version: str) -> str:
-    """转换成 jpackage 接受的纯数字点分版本号，如 2026.12_1 -> 2026.12.1。"""
     parts = [str(int(part)) for part in re.findall(r"\d+", version)]
     if not parts:
         fail(f"项目版本号 {version!r} 无法转换成 jpackage 可用的数字版本号")
@@ -130,7 +97,6 @@ def to_dotted_version(version: str) -> str:
 
 
 def find_jpackage() -> Path:
-    """优先在 JAVA_HOME 中查找 jpackage，其次查找 PATH。"""
     exe_name = "jpackage.exe" if os.name == "nt" else "jpackage"
     java_home = os.environ.get("JAVA_HOME", "").strip()
     if java_home:
@@ -144,7 +110,6 @@ def find_jpackage() -> Path:
 
 
 def find_maven() -> Path:
-    """优先在 MAVEN_HOME/M2_HOME 中查找 mvn，其次查找 PATH。"""
     names = ("mvn.cmd", "mvn.bat", "mvn") if os.name == "nt" else ("mvn",)
     for variable in ("MAVEN_HOME", "M2_HOME"):
         home = os.environ.get(variable, "").strip()
@@ -162,9 +127,7 @@ def find_maven() -> Path:
 
 
 def tool_environment(jpackage: Path) -> dict:
-    """构造子进程环境：让 Maven 与 jpackage 使用同一个 JDK。"""
     env = os.environ.copy()
-    # jpackage 位于 <jdk>/bin，父目录即本次打包使用的 JDK
     java_home = jpackage.parent.parent
     env["JAVA_HOME"] = str(java_home)
     env["PATH"] = str(jpackage.parent) + os.pathsep + env.get("PATH", "")
@@ -172,7 +135,6 @@ def tool_environment(jpackage: Path) -> dict:
 
 
 def build_project(mvn: Path, env: dict, skip_build: bool, stage_input: Path) -> None:
-    """构建项目并把运行时依赖收集到 jpackage 输入目录。"""
     if not skip_build:
         run(
             [mvn, "-B", "-ntp", "-f", MAIN_POM, "clean", "install", "-DskipTests"],
@@ -184,7 +146,6 @@ def build_project(mvn: Path, env: dict, skip_build: bool, stage_input: Path) -> 
     main_jar = APP_MODULE_DIR / "target" / MAIN_JAR_NAME
     if not main_jar.is_file():
         fail(f"找不到主程序 jar：{main_jar}，请先完成一次完整构建")
-    # 收集 screenwolf-app 的运行时依赖（含 screenwolf-api、JavaFX、JNativeHook）
     run(
         [
             mvn, "-B", "-ntp", "-f", MAIN_POM, "-pl", "screenwolf-app",
@@ -199,11 +160,6 @@ def build_project(mvn: Path, env: dict, skip_build: bool, stage_input: Path) -> 
 
 
 def ensure_manifest_version(jar_path: Path, version: str) -> None:
-    """兜底保证主程序 jar 清单带有正确的 Implementation-Version。
-
-    正常情况下 screenwolf-app/pom.xml 已把项目版本写入清单，这里再校验一次；
-    若清单缺失或版本不一致就重写清单，避免打包后界面显示 development。
-    """
     manifest_name = "META-INF/MANIFEST.MF"
     with zipfile.ZipFile(jar_path) as jar:
         try:
@@ -231,10 +187,6 @@ def ensure_manifest_version(jar_path: Path, version: str) -> None:
 
 
 def build_icon(png_path: Path, ico_path: Path) -> None:
-    """把 256x256 的 PNG 图标封装成单帧 ICO 供 jpackage 使用。
-
-    纯标准库实现，不依赖 Pillow：ICO 允许直接存放 PNG 数据，Windows Vista 及以上支持。
-    """
     data = png_path.read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
         fail(f"图标文件不是有效的 PNG：{png_path}")
@@ -242,9 +194,7 @@ def build_icon(png_path: Path, ico_path: Path) -> None:
     height = int.from_bytes(data[20:24], "big")
     if not (0 < width <= 256 and 0 < height <= 256):
         fail(f"图标尺寸必须不超过 256x256，当前为 {width}x{height}：{png_path}")
-    # ICONDIR：保留位 0、类型 1（图标）、图像数量 1
     header = struct.pack("<HHH", 0, 1, 1)
-    # ICONDIRENTRY：宽高（256 用 0 表示）、调色板 0、保留 0、平面 1、位深 32、数据长度、偏移
     entry = struct.pack(
         "<BBBBHHII",
         width & 0xFF,
@@ -269,7 +219,6 @@ def package_app(
     app_version: str,
     console: bool,
 ) -> Path:
-    """调用 jpackage 生成免安装的 app-image 目录。"""
     command = [
         jpackage,
         "--type", "app-image",
@@ -283,7 +232,6 @@ def package_app(
         "--vendor", APP_VENDOR,
         "--description", APP_DESCRIPTION,
         "--add-modules", ",".join(RUNTIME_MODULES),
-        # 与开发启动参数保持一致，避免 JavaFX/JNativeHook 加载本地库时被新版 JDK 限制
         "--java-options", "--enable-native-access=ALL-UNNAMED",
     ]
     if console:
@@ -297,12 +245,10 @@ def package_app(
 
 
 def directory_size(path: Path) -> int:
-    """统计目录内所有文件的总字节数。"""
     return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
 
 
 def zip_app_image(app_image: Path, zip_path: Path) -> None:
-    """把 app-image 目录压缩成 zip，压缩包内保留顶层 ScreenWolf 目录。"""
     zip_path.unlink(missing_ok=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(app_image.rglob("*")):
@@ -315,7 +261,6 @@ def zip_app_image(app_image: Path, zip_path: Path) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    """解析命令行参数。"""
     parser = argparse.ArgumentParser(
         description="一键把 ScreenWolf 打包成免安装的 Windows 可执行程序（jpackage app-image）"
     )
@@ -330,7 +275,6 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """脚本入口。"""
     args = parse_args()
     if os.name != "nt":
         fail("本脚本只支持在 Windows 上打包 Windows 可执行程序")
@@ -345,7 +289,6 @@ def main() -> None:
     log(f"jpackage：{jpackage}")
     log(f"Maven：{mvn}")
 
-    # 每次打包都从干净的输入目录与旧产物开始，避免残留文件混入
     stage_input = WORK_DIR / "input"
     remove_tree(WORK_DIR)
     stage_input.mkdir(parents=True)

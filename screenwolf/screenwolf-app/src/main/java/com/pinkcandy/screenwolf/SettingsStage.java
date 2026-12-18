@@ -110,7 +110,9 @@ final class SettingsStage {
         alwaysOnTop.setSelected(settings.alwaysOnTop());
 
         closeManagerOnStart = new CheckBox(Lang.t("启用", "Enabled"));
-        closeManagerOnStart.setSelected(settings.closeManagerOnStart());
+        boolean fixedOff = AppSettings.isLinux();
+        closeManagerOnStart.setSelected(!fixedOff && settings.closeManagerOnStart());
+        closeManagerOnStart.setDisable(fixedOff);
 
         debugCheck = new CheckBox(Lang.t("启用", "Enabled"));
         debugCheck.setSelected(settings.isDebugEnabled());

@@ -1,6 +1,7 @@
 package com.pinkcandy.screenwolf.runtime;
 
 import com.pinkcandy.screenwolf.Assets;
+import com.pinkcandy.screenwolf.Fonts;
 import com.pinkcandy.screenwolf.Lang;
 import com.pinkcandy.screenwolf.api.view.BubbleSettings;
 
@@ -122,6 +123,7 @@ final class PetBubbleSettingsWindow {
         root.getStyleClass().add("page");
         root.getStyleClass().add("root");
         root.setPadding(new Insets(20));
+        root.setStyle("-fx-font-family: '" + Fonts.uiFamily() + "';");
         VBox.setVgrow(textArea, Priority.ALWAYS);
 
         // 默认窗口大小为 600×400，并允许用户自由调整

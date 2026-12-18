@@ -159,7 +159,7 @@ public final class EntityRuntime {
                 settings.isDebugEnabled(),
                 globalInput
             );
-            if (Win32Window.available()) {
+            if (Win32Window.available() || LinuxWindow.available()) {
                 window.setRestackCallback(this::applyZOrder);
             }
             session = new PetSession(loaded, window, globalInput, saveDirectory, logger, router);
@@ -228,7 +228,7 @@ public final class EntityRuntime {
                 settings.isDebugEnabled(),
                 globalInput
             );
-            if (Win32Window.available()) {
+            if (Win32Window.available() || LinuxWindow.available()) {
                 window.setRestackCallback(this::applyZOrder);
             }
             session = new ItemSession(loaded, window, globalInput, saveDirectory, logger, router);
@@ -791,7 +791,7 @@ public final class EntityRuntime {
      * 只有当前顺序与该顺序不一致时才重新整理
      */
     private void verifyZOrder() {
-        if (!Win32Window.available()) {
+        if (!Win32Window.available() && !LinuxWindow.available()) {
             return;
         }
         List<Long> expectedTopToBottom = new ArrayList<>();
@@ -820,7 +820,10 @@ public final class EntityRuntime {
         for (int i = 0; i < handles.length; i++) {
             handles[i] = expectedTopToBottom.get(i);
         }
-        if (!Win32Window.isOrdered(handles)) {
+        boolean ordered = Win32Window.available()
+            ? Win32Window.isOrdered(handles)
+            : LinuxWindow.isOrderedTopToBottom(handles);
+        if (!ordered) {
             applyZOrder();
         }
     }

@@ -1,6 +1,7 @@
 package com.pinkcandy.screenwolf.runtime;
 
 import com.pinkcandy.screenwolf.Assets;
+import com.pinkcandy.screenwolf.Fonts;
 import com.pinkcandy.screenwolf.Lang;
 import com.pinkcandy.screenwolf.api.config.PetConfig;
 import com.pinkcandy.screenwolf.api.pet.PetDescriptor;
@@ -59,6 +60,7 @@ final class PetInfoWindow {
         root.setPadding(new Insets(16));
         root.getStyleClass().add("page");
         root.getStyleClass().add("root");
+        root.setStyle("-fx-font-family: '" + Fonts.uiFamily() + "';");
 
         Scene scene = new Scene(root, 560, 620);
         URL css = PetInfoWindow.class.getResource("/theme.css");
@@ -126,7 +128,7 @@ final class PetInfoWindow {
         area.setPrefRowCount(rows);
         area.setPrefColumnCount(42);
         area.setMaxWidth(Double.MAX_VALUE);
-        area.setStyle("-fx-font-size: 12px; -fx-font-family: 'Consolas', 'Microsoft YaHei UI', monospace;");
+        area.setStyle("-fx-font-size: 12px; -fx-font-family: '" + Fonts.monoFamily() + "';");
         return area;
     }
 

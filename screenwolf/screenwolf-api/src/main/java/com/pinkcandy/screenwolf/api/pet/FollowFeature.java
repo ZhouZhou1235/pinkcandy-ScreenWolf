@@ -3,6 +3,8 @@ package com.pinkcandy.screenwolf.api.pet;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
 import com.pinkcandy.screenwolf.api.signal.Signal;
 
+import java.util.Locale;
+
 /**
  * 宠物跟随我组件
  *
@@ -109,9 +111,23 @@ public final class FollowFeature implements PetFeature {
     }
 
     /**
+     * 判断当前平台是否支持跟随我
+     * Linux 下全局鼠标位置在 Wayland 等环境下无法稳定获取，因此禁用该功能
+     */
+    public static boolean isSupported() {
+        String os = System.getProperty("os.name", "");
+        return !os.toLowerCase(Locale.ROOT).contains("linux");
+    }
+
+    /**
      * 切换跟随我
      */
     public void toggleFollow() {
+        if (!isSupported()) {
+            followEnabled = false;
+            pet.featureLog("跟随我：当前系统不支持");
+            return;
+        }
         followEnabled = !followEnabled;
         pet.featureLog("跟随我：" + (followEnabled ? "开启" : "关闭"));
     }
@@ -120,7 +136,7 @@ public final class FollowFeature implements PetFeature {
      * 判断是否开启跟随我
      */
     public boolean isFollowing() {
-        return followEnabled;
+        return followEnabled && isSupported();
     }
 
     /**
@@ -139,6 +155,7 @@ public final class FollowFeature implements PetFeature {
      */
     private boolean isFollowMeMoving() {
         return followEnabled
+            && isSupported()
             && !pet.isResting()
             && !pet.isDragging()
             && !pet.isDizzy()

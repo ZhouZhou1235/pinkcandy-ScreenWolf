@@ -3,6 +3,7 @@ package com.pinkcandy.screenwolf;
 import com.pinkcandy.screenwolf.loader.EntityDirectory;
 import com.pinkcandy.screenwolf.loader.LoadedEntity;
 
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -15,6 +16,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
 import javafx.scene.image.Image;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -30,6 +32,8 @@ import java.awt.Desktop;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -375,15 +379,25 @@ final class EntityStage {
      * 弹出文件选择框选取实体 jar，根据清单自动识别宠物或物品，导入后按实体默认状态启用并刷新列表
      */
     private void addEntity() {
-        FileChooser chooser = new FileChooser();
-        chooser.setTitle(Lang.t("选择实体 jar", "Select entity jar"));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-            Lang.t("实体 jar (*.jar)", "Entity jar (*.jar)"),
-            "*.jar"
-        ));
-        File selected = chooser.showOpenDialog(stage);
-        if (selected == null) {
-            return;
+        File selected;
+        if (AppSettings.isLinux()) {
+            // Linux 下原生 GTK 文件选择框在部分桌面会卡住界面，改用纯 JavaFX 的 jar 选择窗口
+            Path chosen = chooseJarWithJavaFx();
+            if (chosen == null) {
+                return;
+            }
+            selected = chosen.toFile();
+        } else {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle(Lang.t("选择实体 jar", "Select entity jar"));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
+                Lang.t("实体 jar (*.jar)", "Entity jar (*.jar)"),
+                "*.jar"
+            ));
+            selected = chooser.showOpenDialog(stage);
+            if (selected == null) {
+                return;
+            }
         }
         try {
             LoadedEntity imported = directory.importJar(selected.toPath());
@@ -405,6 +419,205 @@ final class EntityStage {
         } catch (IOException e) {
             showError(Lang.t("添加失败", "Add failed"), e.getMessage());
         }
+    }
+
+    /**
+     * 使用纯 JavaFX 窗口选择 jar 文件
+     * 列出当前目录下的子目录与 .jar 文件，支持进入目录、返回上级以及直接输入路径
+     */
+    private Path chooseJarWithJavaFx() {
+        Path start = Path.of(System.getProperty("user.home", "."));
+        if (!Files.isDirectory(start)) {
+            start = Path.of(System.getProperty("user.dir", "."));
+        }
+        Stage dialog = new Stage();
+        dialog.initOwner(stage);
+        dialog.initModality(Modality.WINDOW_MODAL);
+        dialog.setTitle(Lang.t("选择实体 jar", "Select entity jar"));
+        dialog.setMinWidth(640);
+        dialog.setMinHeight(480);
+        Assets.applyIcon(dialog);
+
+        Label directoryLabel = new Label();
+        directoryLabel.getStyleClass().add("field-hint");
+        directoryLabel.setWrapText(true);
+        directoryLabel.setMaxWidth(Double.MAX_VALUE);
+
+        TextField pathField = new TextField();
+        pathField.setPromptText(Lang.t("输入目录或 jar 文件路径", "Enter a folder or jar file path"));
+        HBox.setHgrow(pathField, Priority.ALWAYS);
+        Button go = Ui.ghost(Lang.t("前往", "Go"), null);
+        Button up = Ui.ghost(Lang.t("上一级", "Up"), null);
+
+        ListView<Path> list = new ListView<>();
+        list.setCellFactory(view -> new ListCell<>() {
+            /**
+             * 渲染目录或 jar 文件
+             * 目录带前缀标记，文件直接显示文件名
+             */
+            @Override
+            protected void updateItem(Path item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    return;
+                }
+                String name = item.getFileName() == null ? item.toString() : item.getFileName().toString();
+                setText(Files.isDirectory(item) ? Lang.t("[目录] ", "[Folder] ") + name : name);
+            }
+        });
+        VBox.setVgrow(list, Priority.ALWAYS);
+
+        Label message = new Label();
+        message.getStyleClass().add("status-error");
+        message.setMinHeight(18);
+        message.setWrapText(true);
+
+        Path[] selected = {null};
+        Path[] current = {start};
+
+        Runnable navigate = new Runnable() {
+            /**
+             * 加载指定目录
+             * 把子目录与 jar 文件按名称排序后显示在列表中
+             */
+            @Override
+            public void run() {
+                Path dir = current[0];
+                pathField.setText(dir.toString());
+                directoryLabel.setText(Lang.t("当前目录：", "Current folder: ") + dir);
+                message.setText("");
+                list.getItems().clear();
+                try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+                    List<Path> directories = new ArrayList<>();
+                    List<Path> files = new ArrayList<>();
+                    for (Path entry : stream) {
+                        String name = entry.getFileName() == null ? "" : entry.getFileName().toString();
+                        if (Files.isDirectory(entry)) {
+                            directories.add(entry);
+                        } else if (name.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                            files.add(entry);
+                        }
+                    }
+                    directories.sort((a, b) -> String.valueOf(a.getFileName()).compareToIgnoreCase(String.valueOf(b.getFileName())));
+                    files.sort((a, b) -> String.valueOf(a.getFileName()).compareToIgnoreCase(String.valueOf(b.getFileName())));
+                    list.getItems().addAll(directories);
+                    list.getItems().addAll(files);
+                    if (list.getItems().isEmpty()) {
+                        message.setText(Lang.t("此目录下没有子目录或 jar 文件", "No subfolders or jar files here"));
+                    }
+                } catch (IOException | RuntimeException error) {
+                    message.setText(error.getMessage() == null ? error.toString() : error.getMessage());
+                }
+            }
+        };
+
+        go.setOnAction(event -> {
+            String text = pathField.getText() == null ? "" : pathField.getText().trim();
+            if (text.isEmpty()) {
+                return;
+            }
+            Path target;
+            try {
+                target = Path.of(expandHome(text)).toAbsolutePath().normalize();
+            } catch (RuntimeException error) {
+                message.setText(error.getMessage() == null ? error.toString() : error.getMessage());
+                return;
+            }
+            if (Files.isDirectory(target)) {
+                current[0] = target;
+                navigate.run();
+            } else if (Files.isRegularFile(target) && text.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                selected[0] = target;
+                dialog.close();
+            } else {
+                message.setText(Lang.t("路径不是目录或 jar 文件", "Path is not a folder or jar file"));
+            }
+        });
+        pathField.setOnAction(event -> go.fire());
+        up.setOnAction(event -> {
+            Path parent = current[0].getParent();
+            if (parent != null) {
+                current[0] = parent;
+                navigate.run();
+            }
+        });
+        list.setOnMouseClicked(event -> {
+            if (event.getClickCount() != 2) {
+                return;
+            }
+            Path item = list.getSelectionModel().getSelectedItem();
+            if (item == null) {
+                return;
+            }
+            if (Files.isDirectory(item)) {
+                current[0] = item;
+                navigate.run();
+            } else {
+                selected[0] = item;
+                dialog.close();
+            }
+        });
+
+        Button choose = Ui.primary(Lang.t("选择", "Select"), "checkmark");
+        choose.setDefaultButton(true);
+        choose.setOnAction(event -> {
+            Path candidate = null;
+            Path item = list.getSelectionModel().getSelectedItem();
+            if (item != null && Files.isRegularFile(item)) {
+                candidate = item;
+            } else {
+                String text = pathField.getText() == null ? "" : pathField.getText().trim();
+                if (!text.isEmpty()) {
+                    try {
+                        Path typed = Path.of(expandHome(text)).toAbsolutePath().normalize();
+                        if (Files.isRegularFile(typed) && text.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                            candidate = typed;
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 路径无法解析时按未选择处理
+                    }
+                }
+            }
+            if (candidate == null) {
+                message.setText(Lang.t("请选择一个 .jar 文件", "Please select a .jar file"));
+                return;
+            }
+            selected[0] = candidate;
+            dialog.close();
+        });
+        Button cancel = Ui.ghost(Lang.t("取消", "Cancel"), null);
+        cancel.setCancelButton(true);
+        cancel.setOnAction(event -> dialog.close());
+
+        HBox pathRow = new HBox(8, pathField, go, up);
+        pathRow.setAlignment(Pos.CENTER_LEFT);
+        HBox buttons = new HBox(10, Ui.spacer(), cancel, choose);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+        VBox root = new VBox(10, directoryLabel, pathRow, list, message, buttons);
+        root.setPadding(new Insets(16));
+        root.getStyleClass().add("page");
+        root.getStyleClass().add("root");
+        Scene scene = new Scene(root, 680, 520);
+        Ui.apply(scene);
+        dialog.setScene(scene);
+        navigate.run();
+        dialog.showAndWait();
+        return selected[0];
+    }
+
+    /**
+     * 展开路径开头的波浪号
+     * 把 ~ 或 ~/ 替换为用户主目录
+     */
+    private static String expandHome(String text) {
+        if (text.equals("~")) {
+            return System.getProperty("user.home", text);
+        }
+        if (text.startsWith("~/") || text.startsWith("~\\")) {
+            return System.getProperty("user.home", "~") + text.substring(1);
+        }
+        return text;
     }
 
     /**
@@ -530,15 +743,35 @@ final class EntityStage {
      * 用系统文件管理器打开目录，系统不支持时给出提示
      */
     private void openDirectory() {
-        try {
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().open(directory.directory().toFile());
-            } else {
-                showError(Lang.t("无法打开", "Cannot open"), Lang.t("当前系统不支持打开文件夹", "This system cannot open folders"));
-            }
-        } catch (IOException | RuntimeException e) {
-            showError(Lang.t("无法打开", "Cannot open"), e.getMessage());
+        File folder = directory.directory().toFile();
+        if (AppSettings.isLinux()) {
+            // Linux 下不在界面线程调用 AWT Desktop 或等待外部进程，避免文件管理器启动异常拖死界面
+            Thread opener = new Thread(() -> {
+                try {
+                    ProcessBuilder builder = new ProcessBuilder("xdg-open", folder.getAbsolutePath());
+                    builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                    builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+                    builder.start();
+                } catch (IOException | RuntimeException error) {
+                    Platform.runLater(() -> showError(
+                        Lang.t("无法打开", "Cannot open"),
+                        error.getMessage() == null ? error.toString() : error.getMessage()
+                    ));
+                }
+            }, "screenwolf-open-folder");
+            opener.setDaemon(true);
+            opener.start();
+            return;
         }
+        try {
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(folder);
+                return;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // 桌面 API 不可用或在精简桌面环境中失败时走统一错误提示
+        }
+        showError(Lang.t("无法打开", "Cannot open"), Lang.t("当前系统不支持打开文件夹", "This system cannot open folders"));
     }
 
     /**

@@ -67,7 +67,8 @@ public final class DataDirectory {
     /**
      * 打包程序的默认数据目录
      * 程序目录可写时放在程序旁的 data 目录，整个程序文件夹可以直接拷贝迁移；
-     * 程序目录只读时改用 Windows 的 LOCALAPPDATA，其次 APPDATA，再回落到用户主目录下的隐藏目录
+     * 程序目录只读时 Windows 改用 LOCALAPPDATA 或 APPDATA，Linux 改用 XDG_DATA_HOME 或 ~/.local/share，
+     * 其它情况回落到用户主目录下的隐藏目录
      */
     private static Path packagedDefault(String launcher) {
         try {
@@ -83,13 +84,31 @@ public final class DataDirectory {
         } catch (RuntimeException ignored) {
             // 启动器路径异常时直接回落到用户目录
         }
-        String localAppData = System.getenv("LOCALAPPDATA");
-        if (localAppData != null && !localAppData.isBlank()) {
-            return normalize(Path.of(localAppData, PACKAGED_FOLDER, "data").toString());
-        }
-        String appData = System.getenv("APPDATA");
-        if (appData != null && !appData.isBlank()) {
-            return normalize(Path.of(appData, PACKAGED_FOLDER, "data").toString());
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        if (os.contains("win")) {
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (localAppData != null && !localAppData.isBlank()) {
+                return normalize(Path.of(localAppData, PACKAGED_FOLDER, "data").toString());
+            }
+            String appData = System.getenv("APPDATA");
+            if (appData != null && !appData.isBlank()) {
+                return normalize(Path.of(appData, PACKAGED_FOLDER, "data").toString());
+            }
+        } else if (os.contains("mac")) {
+            String home = System.getProperty("user.home");
+            if (home != null && !home.isBlank()) {
+                return normalize(Path.of(home, "Library", "Application Support", PACKAGED_FOLDER, "data").toString());
+            }
+        } else {
+            // Linux 等 XDG 桌面优先使用 XDG_DATA_HOME，其次 ~/.local/share
+            String xdgDataHome = System.getenv("XDG_DATA_HOME");
+            if (xdgDataHome != null && !xdgDataHome.isBlank()) {
+                return normalize(Path.of(xdgDataHome, PACKAGED_FOLDER, "data").toString());
+            }
+            String home = System.getProperty("user.home");
+            if (home != null && !home.isBlank()) {
+                return normalize(Path.of(home, ".local", "share", PACKAGED_FOLDER, "data").toString());
+            }
         }
         return normalize(Path.of(System.getProperty("user.home"), "." + PACKAGED_FOLDER, "data").toString());
     }

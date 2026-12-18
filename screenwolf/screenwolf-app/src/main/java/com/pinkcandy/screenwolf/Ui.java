@@ -105,6 +105,12 @@ final class Ui {
         if (customCssUrl != null) {
             scene.getStylesheets().add(customCssUrl);
         }
+        // 主题里的字体在 Windows 与 Linux 上不一定同时存在，这里把当前系统可用的字体写到根节点并向下继承
+        if (scene.getRoot() != null) {
+            String existing = scene.getRoot().getStyle();
+            String fontStyle = "-fx-font-family: '" + Fonts.uiFamily() + "';";
+            scene.getRoot().setStyle(existing == null || existing.isBlank() ? fontStyle : existing + ";" + fontStyle);
+        }
     }
 
     /**

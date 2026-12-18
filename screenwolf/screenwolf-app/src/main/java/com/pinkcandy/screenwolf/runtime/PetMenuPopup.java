@@ -1,7 +1,8 @@
 package com.pinkcandy.screenwolf.runtime;
 
-import com.pinkcandy.screenwolf.Assets;
+import com.pinkcandy.screenwolf.Fonts;
 import com.pinkcandy.screenwolf.Lang;
+import com.pinkcandy.screenwolf.api.pet.FollowFeature;
 import com.pinkcandy.screenwolf.api.view.PetMenuActions;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 
@@ -12,6 +13,7 @@ import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.input.KeyCode;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
 import javafx.scene.layout.Border;
@@ -19,21 +21,20 @@ import javafx.scene.layout.BorderStroke;
 import javafx.scene.layout.BorderStrokeStyle;
 import javafx.scene.layout.BorderWidths;
 import javafx.scene.layout.CornerRadii;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
-import javafx.stage.Popup;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.stage.Window;
 
 import java.util.List;
 
 /**
  * 宠物右键菜单
  *
- * <p>与托盘菜单同样式的弹出菜单，按宠物四周定位，支持多语言与调试模式菜单项过滤。</p>
+ * <p>与托盘菜单同样式的弹出菜单，按宠物四周定位，支持多语言与调试模式菜单项过滤。
+ * 菜单使用独立的透明无边框舞台而不是带隐藏所有者的 Popup，避免 KDE 把隐藏所有者显示成无标题空窗口。</p>
  */
 final class PetMenuPopup implements AutoCloseable {
     // 菜单面板宽度，与托盘菜单一致
@@ -47,8 +48,6 @@ final class PetMenuPopup implements AutoCloseable {
     // 菜单与宠物、屏幕边缘之间保留的间距
     private static final double SCREEN_MARGIN = 8;
 
-    // 菜单字体，与托盘菜单一致
-    private static final String MENU_FONT = "Microsoft YaHei UI";
     // 菜单文字颜色，与托盘菜单一致
     private static final Color MENU_TEXT = Color.web("#183E8B");
     // 菜单边框颜色，与托盘菜单一致
@@ -58,16 +57,16 @@ final class PetMenuPopup implements AutoCloseable {
         new BackgroundFill(Color.web("#175CE6", 0.10), new CornerRadii(6), Insets.EMPTY)
     );
 
-    // 与托盘菜单相同的弹出层
-    private final Popup popup = new Popup();
+    // 菜单舞台
+    private final Stage menuStage;
     // 菜单根面板
     private final VBox panel = new VBox();
-    // 弹出层当前使用的隐藏所有者窗口
-    private Stage popupOwner;
+    // 是否已经设置过属主窗口
+    private boolean ownerInitialized;
 
     /**
      * 创建宠物右键菜单
-     * 按托盘菜单样式构建面板，并启用自动隐藏与 Esc 收起
+     * 按托盘菜单样式构建面板，并启用失焦自动隐藏与 Esc 收起
      */
     PetMenuPopup() {
         panel.setPadding(new Insets(MENU_PADDING));
@@ -80,25 +79,39 @@ final class PetMenuPopup implements AutoCloseable {
             new CornerRadii(10),
             new BorderWidths(MENU_BORDER)
         )));
-        panel.setStyle("-fx-font-family: '" + MENU_FONT + "'; -fx-font-size: 14px;");
+        panel.setStyle("-fx-font-family: '" + Fonts.uiFamily() + "'; -fx-font-size: 14px;");
         panel.setFocusTraversable(true);
 
-        popup.setAutoHide(true);
-        popup.setHideOnEscape(true);
-        popup.setAutoFix(false);
-        popup.getContent().add(panel);
-        popup.setOnHidden(event -> {
-            if (!popup.isShowing()) {
-                closeOwnerLater();
+        menuStage = new Stage(StageStyle.TRANSPARENT);
+        menuStage.setTitle("ScreenWolfPetMenu-" + System.identityHashCode(this));
+        menuStage.setAlwaysOnTop(true);
+        menuStage.setResizable(false);
+        Scene scene = new Scene(panel, Color.TRANSPARENT);
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE) {
+                hide();
+                event.consume();
             }
+        });
+        menuStage.setScene(scene);
+        menuStage.focusedProperty().addListener((observable, wasFocused, focused) -> {
+            if (!focused && menuStage.isShowing()) {
+                hide();
+            }
+        });
+        menuStage.setOnCloseRequest(event -> {
+            event.consume();
+            hide();
         });
     }
 
     /**
      * 显示宠物菜单
-     * 使用当前系统语言生成菜单项，调试模式下才包含“信息”，并在宠物四周选择能完整显示的位置
+     * 使用当前系统语言生成菜单项，调试模式下才包含“信息”，并在宠物四周选择能完整显示的位置。
+     * 菜单以宠物窗口为属主，不再创建隐藏所有者窗口
      */
     void show(
+        Window owner,
         double petX,
         double petY,
         double petWidth,
@@ -107,25 +120,29 @@ final class PetMenuPopup implements AutoCloseable {
         PetMenuActions actions,
         boolean debug
     ) {
-        if (actions == null) {
+        if (actions == null || owner == null || !owner.isShowing()) {
             return;
         }
-        if (popup.isShowing()) {
-            popup.hide();
+        if (menuStage.isShowing()) {
+            menuStage.hide();
         }
-        if (popupOwner != null) {
-            Stage stale = popupOwner;
-            popupOwner = null;
-            stale.close();
+        if (!ownerInitialized) {
+            menuStage.initOwner(owner);
+            ownerInitialized = true;
         }
 
         panel.getChildren().clear();
-        panel.getChildren().add(createRow(Lang.t("跟随我", "Follow me"), actions::toggleFollow));
+        int itemCount = 0;
+        // Linux 下无法稳定获取全局鼠标位置，不显示跟随我菜单项
+        if (FollowFeature.isSupported()) {
+            panel.getChildren().add(createRow(Lang.t("跟随我", "Follow me"), actions::toggleFollow));
+            itemCount++;
+        }
         panel.getChildren().add(createRow(Lang.t("气泡文字", "Bubble text"), actions::openBubbleSettings));
-        int itemCount = 2;
+        itemCount++;
         if (debug) {
             panel.getChildren().add(createRow(Lang.t("信息", "Info"), actions::openInfo));
-            itemCount = 3;
+            itemCount++;
         }
         double height = MENU_ITEM_HEIGHT * itemCount + MENU_PADDING * 2 + MENU_BORDER * 2;
         panel.setMinSize(MENU_WIDTH, height);
@@ -133,31 +150,22 @@ final class PetMenuPopup implements AutoCloseable {
         panel.setMaxSize(MENU_WIDTH, height);
 
         double[] position = positionAround(petX, petY, petWidth, petHeight, workArea, MENU_WIDTH, height);
-        Stage owner = createOwner();
-        popupOwner = owner;
         try {
-            popup.show(owner, position[0], position[1]);
+            menuStage.sizeToScene();
+            menuStage.setX(position[0]);
+            menuStage.setY(position[1]);
+            menuStage.show();
+            menuStage.setX(position[0]);
+            menuStage.setY(position[1]);
+            menuStage.toFront();
+            menuStage.requestFocus();
             panel.requestFocus();
+            if (LinuxWindow.available()) {
+                LinuxWindow.adopt(menuStage.getTitle(), LinuxWindow.Role.MENU);
+            }
         } catch (RuntimeException error) {
-            popupOwner = null;
-            owner.close();
+            hide();
         }
-    }
-
-    /**
-     * 创建隐藏所有者窗口
-     * 与托盘菜单相同，使用移出屏幕的 1×1 工具窗口，并设置应用图标
-     */
-    private static Stage createOwner() {
-        Stage owner = new Stage(StageStyle.UTILITY);
-        Assets.applyIcon(owner);
-        owner.setTitle(Lang.t("宠物菜单", "Pet menu"));
-        owner.setScene(new Scene(new StackPane(), 1, 1));
-        owner.setX(-10000);
-        owner.setY(-10000);
-        owner.setOpacity(0.01);
-        owner.show();
-        return owner;
     }
 
     /**
@@ -239,43 +247,28 @@ final class PetMenuPopup implements AutoCloseable {
     }
 
     /**
-     * 延后关闭所有者窗口，避免在弹出层事件中直接关闭引发异常
-     */
-    private void closeOwnerLater() {
-        Stage owner = popupOwner;
-        popupOwner = null;
-        if (owner != null) {
-            Platform.runLater(owner::close);
-        }
-    }
-
-    /**
      * 判断菜单是否显示中
      */
     boolean isShowing() {
-        return popup.isShowing();
+        return menuStage.isShowing();
     }
 
     /**
      * 隐藏菜单
      */
     void hide() {
-        if (popup.isShowing()) {
-            popup.hide();
+        if (menuStage.isShowing()) {
+            menuStage.hide();
         }
     }
 
     /**
-     * 关闭菜单并释放所有者窗口
+     * 关闭菜单并释放窗口
      */
     @Override
     public void close() {
         hide();
-        Stage owner = popupOwner;
-        popupOwner = null;
-        if (owner != null) {
-            owner.close();
-        }
+        menuStage.close();
     }
 
     /**
@@ -291,7 +284,7 @@ final class PetMenuPopup implements AutoCloseable {
         row.setMaxHeight(MENU_ITEM_HEIGHT);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(0, 14, 0, 14));
-        row.setFont(Font.font(MENU_FONT, 14));
+        row.setFont(Fonts.ui(14));
         row.setTextFill(MENU_TEXT);
         row.setCursor(Cursor.HAND);
         row.setFocusTraversable(false);

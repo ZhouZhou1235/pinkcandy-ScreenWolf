@@ -1,5 +1,6 @@
 package com.pinkcandy.screenwolf.runtime;
 
+import com.pinkcandy.screenwolf.Fonts;
 import com.pinkcandy.screenwolf.api.animation.AnimationClip;
 import com.pinkcandy.screenwolf.api.config.PetConfig;
 import com.pinkcandy.screenwolf.api.event.PetEvent;
@@ -12,22 +13,25 @@ import com.pinkcandy.screenwolf.api.view.PetView;
 import com.pinkcandy.screenwolf.api.view.ScreenArea;
 import com.pinkcandy.screenwolf.loader.LoadedEntity;
 
+import javafx.animation.PauseTransition;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.image.Image;
+import javafx.scene.image.PixelReader;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.stage.Window;
+import javafx.util.Duration;
 
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -70,12 +74,26 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
 
     // 绑定后的实体会话，事件都转发给它；绑定前为 null
     private EntitySession session;
-    // 窗口标题，同时作为在 Windows 上查找并接管原生窗口的唯一标识
+    // 窗口标题，同时作为在 Windows 与 Linux 上查找并接管原生窗口的唯一标识
     private final String windowTitle;
-    // Windows 原生窗口句柄，未接管或非 Windows 平台为 0
+    // 原生窗口句柄：Windows 为 HWND，Linux 为 X11 Window，未接管时为 0
     private long nativeHandle;
+    // 是否从非透明像素开始按下，用于拖动与点击的穿透判断
+    private boolean pressStartedOnOpaque;
+    // 本次点击是否发生在非透明像素上
+    private boolean clickOnOpaque;
+    // 上一次同步到 X11 输入区域的像素命中掩码，掩码不变时跳过设置
+    private boolean[] lastHitMask;
+    // Linux 上查找并接管原生窗口的重试计时器
+    private PauseTransition adoptRetry;
+    // Linux 上接管原生窗口的已重试次数
+    private int adoptAttempts;
     // 窗口被系统激活或被按下时请求重新整理层叠顺序的回调，可为 null
     private Runnable restackCallback;
+    // 是否已经排队了一次延后的层叠整理
+    private boolean restackScheduled;
+    // Linux 上延后整理层叠的计时器
+    private PauseTransition restackDelay;
     // 当前动画名，null 表示还没播放任何动画
     private String currentAnimation;
     // 当前帧下标
@@ -199,20 +217,47 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     /**
      * 安装输入监听
      * 给根容器装上鼠标事件处理器，把 JavaFX 事件翻译成实体事件。
-     * 进入与按下时记录指针在窗口内；按下时把屏幕坐标存成拖拽基准，并计入应用内点击次数。
+     * 透明像素在系统输入区域之外，组件层再做一次命中判断作为兜底：
+     * 只有按在非透明像素上才开始拖动、点击与滚轮，指针是否在内也按非透明像素计算。
      */
     private void installInput() {
         root.setOnMouseEntered(event -> {
-            pointerInside = true;
-            fire(new PetEvent.PointerEntered(event.getScreenX(), event.getScreenY()));
+            boolean over = isOpaqueAt(event.getX(), event.getY());
+            if (over && !pointerInside) {
+                pointerInside = true;
+                fire(new PetEvent.PointerEntered(event.getScreenX(), event.getScreenY()));
+            }
         });
         root.setOnMouseExited(event -> {
-            pointerInside = false;
-            fire(new PetEvent.PointerExited());
+            if (pointerInside) {
+                pointerInside = false;
+                fire(new PetEvent.PointerExited());
+            }
         });
-        root.setOnMouseMoved(event -> fire(new PetEvent.PointerMoved(event.getScreenX(), event.getScreenY())));
+        root.setOnMouseMoved(event -> {
+            boolean over = isOpaqueAt(event.getX(), event.getY());
+            if (over && !pointerInside) {
+                pointerInside = true;
+                fire(new PetEvent.PointerEntered(event.getScreenX(), event.getScreenY()));
+            } else if (!over && pointerInside) {
+                pointerInside = false;
+                fire(new PetEvent.PointerExited());
+            }
+            if (over) {
+                fire(new PetEvent.PointerMoved(event.getScreenX(), event.getScreenY()));
+            }
+        });
         root.setOnMousePressed(event -> {
-            pointerInside = true;
+            boolean over = isOpaqueAt(event.getX(), event.getY());
+            pressStartedOnOpaque = over;
+            clickOnOpaque = over;
+            if (!over) {
+                return;
+            }
+            if (!pointerInside) {
+                pointerInside = true;
+                fire(new PetEvent.PointerEntered(event.getScreenX(), event.getScreenY()));
+            }
             lastDragScreenX = event.getScreenX();
             lastDragScreenY = event.getScreenY();
             if (globalInput != null) {
@@ -221,6 +266,9 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             fire(new PetEvent.Pressed(button(event.getButton()), event.getScreenX(), event.getScreenY(), event.getClickCount()));
         });
         root.setOnMouseDragged(event -> {
+            if (!pressStartedOnOpaque) {
+                return;
+            }
             double dx = event.getScreenX() - lastDragScreenX;
             double dy = event.getScreenY() - lastDragScreenY;
             lastDragScreenX = event.getScreenX();
@@ -228,12 +276,135 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             fire(new PetEvent.Dragged(event.getScreenX(), event.getScreenY(), dx, dy));
         });
         root.setOnMouseReleased(event -> {
+            if (!pressStartedOnOpaque) {
+                return;
+            }
+            pressStartedOnOpaque = false;
             fire(new PetEvent.Released(button(event.getButton()), event.getScreenX(), event.getScreenY()));
         });
-        root.setOnMouseClicked(event ->
-            fire(new PetEvent.Clicked(button(event.getButton()), event.getClickCount(), event.getScreenX(), event.getScreenY()))
-        );
-        root.setOnScroll(event -> fire(new PetEvent.Wheel(event.getDeltaY())));
+        root.setOnMouseClicked(event -> {
+            if (!clickOnOpaque) {
+                return;
+            }
+            clickOnOpaque = false;
+            fire(new PetEvent.Clicked(button(event.getButton()), event.getClickCount(), event.getScreenX(), event.getScreenY()));
+        });
+        root.setOnScroll(event -> {
+            if (isOpaqueAt(event.getX(), event.getY())) {
+                fire(new PetEvent.Wheel(event.getDeltaY()));
+            }
+        });
+    }
+
+    /**
+     * 判断窗口局部坐标是否落在当前帧的不透明像素上
+     * 局部坐标按缩放换算回帧像素，水平翻转时镜像取样；越界、没有帧或像素完全透明都返回 false
+     */
+    private boolean isOpaqueAt(double localX, double localY) {
+        Image image = currentFrameImage();
+        if (image == null || scale <= 0) {
+            return false;
+        }
+        PixelReader reader = image.getPixelReader();
+        if (reader == null) {
+            return false;
+        }
+        int imageWidth = (int) image.getWidth();
+        int imageHeight = (int) image.getHeight();
+        int x = (int) Math.floor(localX / scale);
+        int y = (int) Math.floor(localY / scale);
+        if (x < 0 || y < 0 || x >= imageWidth || y >= imageHeight) {
+            return false;
+        }
+        if (flipX) {
+            x = imageWidth - 1 - x;
+        }
+        try {
+            return (reader.getArgb(x, y) >>> 24) > 0;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 取当前帧图像
+     * 当前动画与帧下标对应的图像，没有可显示的帧时返回 null
+     */
+    private Image currentFrameImage() {
+        List<Image> frames = currentAnimation == null ? null : animations.get(currentAnimation);
+        if (frames == null || frames.isEmpty()) {
+            return null;
+        }
+        return frames.get(Math.min(frameIndex, frames.size() - 1));
+    }
+
+    /**
+     * 同步 X11 输入区域
+     * 按当前帧在窗口像素上的不透明度生成横向连续矩形，交给 XShape 设置输入区域；
+     * 掩码没有变化时不重复请求，非 X11 平台直接跳过
+     */
+    private void syncInputShape() {
+        long handle = nativeHandle;
+        if (!LinuxWindow.available() || handle == 0L) {
+            return;
+        }
+        int width = (int) Math.round(canvas.getWidth());
+        int height = (int) Math.round(canvas.getHeight());
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        boolean[] mask = new boolean[width * height];
+        Image image = currentFrameImage();
+        PixelReader reader = image == null ? null : image.getPixelReader();
+        if (reader != null && scale > 0) {
+            int imageWidth = (int) image.getWidth();
+            int imageHeight = (int) image.getHeight();
+            for (int y = 0; y < height; y++) {
+                int sourceY = (int) Math.floor(y / scale);
+                if (sourceY < 0 || sourceY >= imageHeight) {
+                    continue;
+                }
+                for (int x = 0; x < width; x++) {
+                    int sourceX = (int) Math.floor(x / scale);
+                    if (sourceX < 0 || sourceX >= imageWidth) {
+                        continue;
+                    }
+                    if (flipX) {
+                        sourceX = imageWidth - 1 - sourceX;
+                    }
+                    try {
+                        mask[y * width + x] = (reader.getArgb(sourceX, sourceY) >>> 24) > 0;
+                    } catch (RuntimeException ignored) {
+                        // 像素读取失败时按透明处理
+                    }
+                }
+            }
+        }
+        if (Arrays.equals(mask, lastHitMask)) {
+            return;
+        }
+        lastHitMask = mask;
+        List<int[]> rectangles = new ArrayList<>();
+        for (int y = 0; y < height; y++) {
+            int x = 0;
+            while (x < width) {
+                if (!mask[y * width + x]) {
+                    x++;
+                    continue;
+                }
+                int start = x;
+                while (x < width && mask[y * width + x]) {
+                    x++;
+                }
+                rectangles.add(new int[] {start, y, x - start, 1});
+            }
+        }
+        int[] packed = new int[rectangles.size() * 4];
+        for (int i = 0; i < rectangles.size(); i++) {
+            int[] rectangle = rectangles.get(i);
+            System.arraycopy(rectangle, 0, packed, i * 4, 4);
+        }
+        LinuxWindow.setInputShape(handle, packed);
     }
 
     /**
@@ -278,13 +449,32 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
 
     /**
      * 请求整理层叠顺序
-     * 回调存在且窗口未关闭时触发
+     * 回调存在且窗口未关闭时触发。Windows 上立即整理；
+     * Linux 窗口管理器会在焦点变化后再次把获得焦点的窗口抬到上层，
+     * 因此延后约 60 毫秒再整理，确保排在窗口管理器处理焦点之后
      */
     private void requestRestack() {
         Runnable callback = restackCallback;
-        if (callback != null && !closed) {
-            callback.run();
+        if (callback == null || closed) {
+            return;
         }
+        if (Win32Window.available()) {
+            callback.run();
+            return;
+        }
+        if (restackScheduled) {
+            return;
+        }
+        restackScheduled = true;
+        restackDelay = new PauseTransition(Duration.millis(60));
+        restackDelay.setOnFinished(event -> {
+            restackScheduled = false;
+            Runnable current = restackCallback;
+            if (current != null && !closed) {
+                current.run();
+            }
+        });
+        restackDelay.play();
     }
 
     /**
@@ -312,27 +502,58 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
     /**
      * 显示窗口
      * 显示舞台并重新写入置顶状态；在 Windows 上把原生窗口接管为不激活窗口，
-     * 恢复显示前的前台窗口，避免抢走用户的键盘焦点
+     * 恢复显示前的前台窗口，避免抢走用户的键盘焦点；
+     * 在 Linux 上把原生窗口标记为工具窗口并同步透明像素的输入区域
      */
     void show() {
         long previousForeground = Win32Window.captureForeground();
         stage.show();
         stage.setAlwaysOnTop(alwaysOnTop);
-        nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
+        if (Win32Window.available()) {
+            nativeHandle = Win32Window.adopt(windowTitle, previousForeground);
+        } else if (LinuxWindow.available()) {
+            adoptLinuxWindow();
+        }
+    }
+
+    /**
+     * Linux 接管原生窗口
+     * 按窗口标题查找 X11 窗口并设置覆盖样式，尚未创建时用短计时器重试；
+     * 接管成功后立即按当前帧同步输入区域
+     */
+    private void adoptLinuxWindow() {
+        if (closed || nativeHandle != 0L) {
+            return;
+        }
+        long handle = LinuxWindow.adopt(windowTitle, LinuxWindow.Role.ENTITY);
+        if (handle != 0L) {
+            nativeHandle = handle;
+            syncInputShape();
+            return;
+        }
+        if (adoptAttempts++ < 25) {
+            adoptRetry = new PauseTransition(Duration.millis(40));
+            adoptRetry.setOnFinished(event -> adoptLinuxWindow());
+            adoptRetry.play();
+        }
     }
 
     /**
      * 置前
      * 把窗口提升到实体窗口的最上层，供运行时按背景物品、宠物、覆盖物品的顺序整理层叠。
-     * Windows 上使用不激活的 SetWindowPos，不会抢焦点也不会引起窗口闪烁
+     * Windows 上使用不激活的 SetWindowPos，Linux 上使用 XRaiseWindow，都不会抢焦点也不会引起窗口闪烁
      */
     void raise() {
         if (closed || !stage.isShowing()) {
             return;
         }
-        if (!Win32Window.moveToTop(nativeHandle)) {
-            stage.toFront();
+        if (Win32Window.moveToTop(nativeHandle)) {
+            return;
         }
+        if (LinuxWindow.raise(nativeHandle)) {
+            return;
+        }
+        stage.toFront();
     }
 
     /**
@@ -429,7 +650,7 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         overlayGraphics.setFill(Color.rgb(0, 0, 0, 0.68));
         overlayGraphics.fillRect(0, 0, width, stripHeight);
         overlayGraphics.setFill(Color.WHITE);
-        overlayGraphics.setFont(Font.font("Consolas", 11));
+        overlayGraphics.setFont(Fonts.mono(11));
         overlayGraphics.fillText(entity.id(), 4, 13);
         String info = String.format(
             Locale.ROOT,
@@ -452,22 +673,22 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         double width = canvas.getWidth();
         double height = canvas.getHeight();
         graphics.clearRect(0, 0, width, height);
-        List<Image> frames = currentAnimation == null ? null : animations.get(currentAnimation);
-        if (frames == null || frames.isEmpty()) {
-            return;
+        Image image = currentFrameImage();
+        if (image != null) {
+            // 每帧重设一次，确保缩放与翻转后仍是最近邻像素
+            graphics.setImageSmoothing(false);
+            if (flipX) {
+                graphics.save();
+                graphics.translate(width, 0);
+                graphics.scale(-1, 1);
+                graphics.drawImage(image, 0, 0, width, height);
+                graphics.restore();
+            } else {
+                graphics.drawImage(image, 0, 0, width, height);
+            }
         }
-        Image image = frames.get(Math.min(frameIndex, frames.size() - 1));
-        // 每帧重设一次，确保缩放与翻转后仍是最近邻像素
-        graphics.setImageSmoothing(false);
-        if (flipX) {
-            graphics.save();
-            graphics.translate(width, 0);
-            graphics.scale(-1, 1);
-            graphics.drawImage(image, 0, 0, width, height);
-            graphics.restore();
-        } else {
-            graphics.drawImage(image, 0, 0, width, height);
-        }
+        // 帧、缩放或翻转变化后，透明区域对应的输入区域也要同步更新
+        syncInputShape();
     }
 
     /**
@@ -666,7 +887,7 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
         } else {
             petMenuPopup.hide();
         }
-        petMenuPopup.show(x(), y(), width(), height(), workArea(), actions, debug);
+        petMenuPopup.show(stage, x(), y(), width(), height(), workArea(), actions, debug);
     }
 
     /**
@@ -723,6 +944,14 @@ public final class EntityWindow implements PetView, ItemView, AutoCloseable {
             return;
         }
         closed = true;
+        if (adoptRetry != null) {
+            adoptRetry.stop();
+            adoptRetry = null;
+        }
+        if (restackDelay != null) {
+            restackDelay.stop();
+            restackDelay = null;
+        }
         if (petMenuPopup != null) {
             petMenuPopup.close();
             petMenuPopup = null;

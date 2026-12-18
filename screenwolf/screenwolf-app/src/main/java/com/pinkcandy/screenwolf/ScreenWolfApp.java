@@ -23,6 +23,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.stage.Window;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -32,6 +33,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 应用主类
@@ -74,6 +76,8 @@ public final class ScreenWolfApp extends Application {
     private TrayService tray;
     // 调试输出窗口，按需创建
     private DebugStage debugStage;
+    // 兼容说明窗口，按需创建
+    private CompatibilityStage compatibilityStage;
     // 实体 jar 目录，负责扫描与加载宠物与物品
     private EntityDirectory entityDirectory;
     // 实体运行时，驱动所有已启动的宠物与物品
@@ -150,10 +154,18 @@ public final class ScreenWolfApp extends Application {
         }
         refreshStartButtonState();
 
-        // 宠物窗口的属主不显示内容，只为稳定窗口层叠顺序
-        petOwner = createPetOwner();
+        // 宠物窗口的属主不显示内容，只为在 Windows 上稳定窗口层叠顺序与隐藏任务栏图标；
+        // Linux 下这种移出屏幕的辅助窗口会被 KDE 当成无标题空窗口显示，因此不创建
+        petOwner = isWindows() ? createPetOwner() : null;
         manager.show();
         manager.toFront();
+        // 后续启动的实例会通过回环端口请求显示管理窗口或开始游戏
+        SingleInstance.setHandlers(this::showManager, () -> {
+            showManager();
+            if (!running) {
+                startGame();
+            }
+        });
         animationTimer.start();
         log("ScreenWolf " + AppInfo.VERSION + " 已启动");
 
@@ -189,8 +201,11 @@ public final class ScreenWolfApp extends Application {
         stage.setMinHeight(520);
         stage.setOnCloseRequest(event -> {
             event.consume();
-            // 有托盘时收进托盘，否则直接退出程序
-            if (tray != null && tray.available()) {
+            // Linux 不提供托盘，关闭管理窗口直接结束程序；
+            // Windows 有托盘时收进托盘，没有托盘时结束程序
+            if (isLinux()) {
+                quit();
+            } else if (tray != null && tray.available()) {
                 stage.hide();
             } else {
                 quit();
@@ -329,13 +344,27 @@ public final class ScreenWolfApp extends Application {
             });
         }
 
+        // 非 Windows 系统或调试模式下提供兼容说明入口
+        Button compatibilityButton = null;
+        if (!isWindows() || (settings != null && settings.isDebugEnabled())) {
+            compatibilityButton = Ui.ghost(Lang.t("兼容说明", "Compatibility"), "information", Ui.ICON_BUTTON);
+            compatibilityButton.getStyleClass().add("small-button");
+            compatibilityButton.setOnAction(event -> openCompatibility());
+        }
+
         Button exitButton = Ui.ghost(Lang.t("退出", "Exit"), "power", Ui.ICON_BUTTON);
         exitButton.getStyleClass().add("small-button");
         exitButton.setOnAction(event -> quit());
 
-        HBox smallRow = debugButton == null
-            ? new HBox(8, settingsButton, exitButton)
-            : new HBox(8, settingsButton, debugButton, exitButton);
+        HBox smallRow = new HBox(8);
+        smallRow.getChildren().add(settingsButton);
+        if (debugButton != null) {
+            smallRow.getChildren().add(debugButton);
+        }
+        if (compatibilityButton != null) {
+            smallRow.getChildren().add(compatibilityButton);
+        }
+        smallRow.getChildren().add(exitButton);
         smallRow.setAlignment(Pos.CENTER_LEFT);
 
         VBox actions = new VBox(12, bigColumn, smallRow);
@@ -427,7 +456,9 @@ public final class ScreenWolfApp extends Application {
             return;
         }
 
-        List<String> failures = runtime.start(selectedPets, items, settings, petOwner != null ? petOwner : manager);
+        // Windows 使用隐形属主窗口稳定层叠；Linux 不使用属主，避免管理窗口隐藏时桌宠被窗口管理器一并隐藏
+        Window entityOwner = petOwner != null ? petOwner : (isWindows() ? manager : null);
+        List<String> failures = runtime.start(selectedPets, items, settings, entityOwner);
         if (runtime.count() == 0 && runtime.itemCount() == 0) {
             runtime.stop();
             setRunning(false);
@@ -584,6 +615,9 @@ public final class ScreenWolfApp extends Application {
                 if (languageChanged) {
                     Lang.set(updated.language());
                     closeDebugWindow();
+                    if (compatibilityStage != null) {
+                        compatibilityStage.applyLanguage();
+                    }
                 }
                 if (tray != null) {
                     if (languageChanged) {
@@ -675,6 +709,30 @@ public final class ScreenWolfApp extends Application {
     }
 
     /**
+     * 打开兼容说明窗口
+     * 首次调用时创建，之后重复点击只把窗口提到最前
+     */
+    private void openCompatibility() {
+        if (quitting) {
+            return;
+        }
+        if (compatibilityStage == null) {
+            compatibilityStage = new CompatibilityStage(manager);
+        }
+        compatibilityStage.show();
+    }
+
+    /**
+     * 关闭兼容说明窗口
+     */
+    private void closeCompatibilityWindow() {
+        if (compatibilityStage != null) {
+            compatibilityStage.close();
+            compatibilityStage = null;
+        }
+    }
+
+    /**
      * 显示管理窗口
      * 最小化时先还原，再前置到最前
      */
@@ -728,6 +786,7 @@ public final class ScreenWolfApp extends Application {
             }
         });
         runQuietly(this::closeDebugWindow);
+        runQuietly(this::closeCompatibilityWindow);
         runQuietly(this::closePetOwner);
         runQuietly(() -> {
             if (manager != null) {
@@ -736,8 +795,23 @@ public final class ScreenWolfApp extends Application {
         });
         runQuietly(() -> log("已退出"));
         runQuietly(this::closeLog);
+        runQuietly(SingleInstance::release);
         runQuietly(Platform::exit);
         System.exit(0);
+    }
+
+    /**
+     * 判断当前是否为 Windows 系统
+     */
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    /**
+     * 判断当前是否为 Linux 系统
+     */
+    private static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
     }
 
     /**
@@ -784,8 +858,10 @@ public final class ScreenWolfApp extends Application {
             tray.dispose();
         }
         closeDebugWindow();
+        closeCompatibilityWindow();
         closePetOwner();
         closeLog();
+        SingleInstance.release();
     }
 
     /**
